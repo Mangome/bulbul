@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="https://static-1317922524.cos.ap-guangzhou.myqcloud.com/static/icon.png" alt="Bulbul Logo" width="128" height="128">
+  <img src="https://github.com/user-attachments/assets/799992f4-42de-41a7-85bd-f9509319dbe6" alt="Bulbul Logo" width="128" height="128">
 </div>
 
 # Bulbul - RAW 图像快速选片
@@ -8,6 +8,7 @@
 [![React](https://img.shields.io/badge/React-18-61DAFB?logo=react)](https://react.dev)
 [![Rust](https://img.shields.io/badge/Rust-Latest-CE422B?logo=rust)](https://www.rust-lang.org)
 
+<img width="3456" height="1988" alt="6806" src="https://github.com/user-attachments/assets/01c337d0-4cf2-4a1e-b64b-c496ade316aa" />
 专为鸟友设计的快速筛图应用。极速预览，快速选片。
 
 [English](README_EN.md)
