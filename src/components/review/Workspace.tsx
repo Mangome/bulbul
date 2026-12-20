@@ -11,6 +11,7 @@ import { GroupOverviewPopover } from '../panels/GroupOverviewPopover';
 import { crop } from './geometry';
 import { Icon } from './Icon';
 import { Filmstrip } from './Filmstrip';
+import { SingleControls } from './SingleControls';
 import { PhotoGrid } from './PhotoGrid';
 import { useReview } from './useReview';
 import logo from '../../assets/app-icon.png';
@@ -47,6 +48,7 @@ export function Workspace(props: WorkspaceProps) {
   const v = useReview(groups, metadata, props.disabled || !!menu || !!context);
   const { selection, mode, zoom, options, hashes } = v;
   const reviewing = mode === 'review';
+  const single = mode === 'single';
   const hasPicks = hashes.some((h) => selection.selectedHashes.has(h));
   const shortcut = /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl+';
   const name = folder.split(/[\\/]/).filter(Boolean).pop() || folder;
@@ -150,13 +152,15 @@ export function Workspace(props: WorkspaceProps) {
         else if (mode !== 'grid') action = () => v.switchMode('grid');
       } else if (dir) action = () => v.step(dir);
       else if (key === '?' || key === 'h') action = onHelp;
+      else if (key === 'f' && (mode === 'grid' || single))
+        action = () => v.switchMode(single ? 'grid' : 'single');
       else if (key === 'i') action = options.toggleImageInfo;
       else if (key === 'c' && v.canCompare) action = () => v.switchMode(v.compare ? 'grid' : 'compare');
       else if (key === 'z' && !reviewing) action = () => zoom.toggle(v.active);
       else if (reviewing && v.focus && (key === ' ' || key === 'enter'))
         action = () => v.switchMode('grid', v.focus);
       else if (key === ' ' && !reviewing) action = () => v.pick(v.focus);
-      else if (mode === 'grid' && ['a', 'w', 'd', 's'].includes(key))
+      else if ((mode === 'grid' || single) && ['a', 'w', 'd', 's'].includes(key))
         action = () => v.go(v.groupIndex + (key === 'a' || key === 'w' ? -1 : 1));
       if (action) {
         e.preventDefault();
@@ -171,7 +175,7 @@ export function Workspace(props: WorkspaceProps) {
   return (
     <>
       <div ref={v.root} className={s.app} data-mode={mode}>
-        <header className={s.header}>
+        <header className={s.header} hidden={single}>
           <button
             className={s.folder}
             title={'复制路径 · ' + folder}
@@ -343,7 +347,11 @@ export function Workspace(props: WorkspaceProps) {
             setContext({ x: e.clientX, y: e.clientY, hash });
           }}
         />
-        {!reviewing && <Filmstrip groups={groups} view={v} metadata={metadata} loader={loader} />}
+        {single ? (
+          <SingleControls view={v} groupCount={groups.length} />
+        ) : !reviewing && (
+          <Filmstrip groups={groups} view={v} metadata={metadata} loader={loader} />
+        )}
         <div className={s.live} role="status" aria-live="polite">
           {v.photos.get(v.focus)?.name}，已选 {selection.selectedCount} 张
         </div>

@@ -14,19 +14,14 @@ FloatingGroupList 和 FloatingControlBar SHALL 在挂载时播放入场动画（
 - **WHEN** FloatingControlBar 首次挂载
 - **THEN** 从底部滑入（translateY: 20px → 0）+ 透明度（0 → 1），动画时长 300ms，ease-out 缓动
 
-### Requirement: 对话框动画
+### Requirement: 单张查看控件显隐
 
-ProgressDialog SHALL 使用 motion 库实现弹出/关闭动画。
+单张查看 SHALL 原位显示照片，操作控件显隐时照片位置与大小保持不变。
 
-#### Scenario: 对话框弹出
+#### Scenario: 自动隐藏
 
-- **WHEN** ProgressDialog 显示
-- **THEN** 遮罩层透明度渐入（0 → 1），对话框从缩放弹出（scale: 0.95 → 1 + opacity: 0 → 1），动画时长 200ms
-
-#### Scenario: 对话框关闭
-
-- **WHEN** ProgressDialog 隐藏
-- **THEN** 对话框缩放退出（scale: 1 → 0.95 + opacity: 1 → 0），遮罩层透明度渐出（1 → 0），动画时长 150ms
+- **WHEN** 停止操作两秒且控件没有悬停或键盘焦点
+- **THEN** 隐藏操作控件，鼠标移动或切换照片时再次显示，减少动态效果时跳过过渡动画
 
 ### Requirement: Toast 滑入/滑出动画
 

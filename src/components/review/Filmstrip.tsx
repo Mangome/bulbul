@@ -141,6 +141,16 @@ export function Filmstrip({ groups, view: v, metadata, loader }: Props) {
         </button>
       </div>
       <div className={s.end}>
+        {!v.compare && (
+          <button
+            className={s.sq}
+            aria-label="单张查看"
+            title="单张查看 (F)"
+            onClick={() => v.switchMode('single')}
+          >
+            <Icon name="expand" />
+          </button>
+        )}
         {zoomed && (
           <button
             className={s.finder}

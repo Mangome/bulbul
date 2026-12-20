@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
+import { ask } from '@tauri-apps/plugin-dialog';
+import { getFolderInfo, selectFolder } from '../services/fileService';
 import { useAppStore } from '../stores/useAppStore';
 import { useSelectionStore } from '../stores/useSelectionStore';
 import { useToastStore } from '../stores/useToastStore';
 import { useProcessing } from '../hooks/useProcessing';
 import { useTauriEvents } from '../hooks/useTauriEvents';
 import { useAutoUpdateCheck } from '../hooks/useAutoUpdateCheck';
-import { ProgressDialog } from '../components/dialogs/ProgressDialog';
+import { FolderStatus } from './FolderStatus';
 import { ExportProgressDialog } from '../components/dialogs/ExportProgressDialog';
 import { ShortcutsDialog } from '../components/dialogs/ShortcutsDialog';
 import { SettingsPanel } from '../components/panels/SettingsPanel';
@@ -15,7 +17,7 @@ import { AboutDialog } from '../components/dialogs/AboutDialog';
 import { Workspace } from '../components/review/Workspace';
 import { getBatchMetadata } from '../services/imageService';
 import { runExportFlow, type ExportProgress } from '../services/exportService';
-import type { ImageMetadata, FocusScoringMethod, FolderInfo, ExportResult } from '../types';
+import type { ImageMetadata, FocusScoringMethod, ExportResult } from '../types';
 import cls from './MainPage.module.css';
 
 type Panel = 'settings' | 'about' | 'species' | 'shortcuts' | 'failures' | null;
@@ -45,6 +47,9 @@ function MainPage() {
   const [exportProgress, setExportProgress] = useState<ExportProgress | null>(null);
   const [failed, setFailed] = useState<ExportResult | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const [initializing, setInitializing] = useState(true);
+  const opening = useRef(false);
   const lock = useRef(false);
   const errorDialog = useRef<HTMLDialogElement>(null);
   const latest = useRef(new Map<string, Score>());
@@ -54,9 +59,11 @@ function MainPage() {
   useAutoUpdateCheck(() => setPanel('settings'));
 
   const openFolder = useCallback(
-    async (initial?: string) => {
+    async (initial?: string, dropped = false) => {
+      if (opening.current || lock.current) return;
+      opening.current = true;
       try {
-        const folder = initial ?? (await invoke<string | null>('select_folder'));
+        const folder = initial ?? (await selectFolder());
         if (!folder) return;
         const state = useAppStore.getState();
         const normalize = (value: string) => value.replace(/[\\/]+$/g, '');
@@ -69,7 +76,21 @@ function MainPage() {
           toast({ type: 'info', message: '当前已打开该目录' });
           return;
         }
-        const info = await invoke<FolderInfo>('get_folder_info', { path: folder });
+        // 首次加载让 process_folder 只扫描一次。替换当前会话前先确认新目录可读。
+        const info = state.groups.length || dropped ? await getFolderInfo(folder) : null;
+        if (state.groups.length && info && !info.imageCount) {
+          toast({ type: 'info', message: '此文件夹内没有支持的照片，已保留当前选片' });
+          return;
+        }
+        const picks = useSelectionStore.getState().selectedCount;
+        if (dropped && picks && info) {
+          const confirmed = await ask(
+            '打开「' + info.name + '」将清除当前 ' + picks + ' 张照片的入选标记，原片不受影响。',
+            { title: '切换文件夹', okLabel: '切换', cancelLabel: '取消' },
+          );
+          if (!confirmed) return;
+        }
+        if (lock.current) return;
         setFailed(null);
         useSelectionStore.getState().resetSelection();
         latest.current.clear();
@@ -77,7 +98,10 @@ function MainPage() {
         setFolder(folder, info);
         await startProcessing(folder);
       } catch (error) {
-        toast({ type: 'error', message: '打开目录失败：' + String(error) });
+        toast({ type: 'error', message: dropped ? '请拖入一个可以访问的文件夹' : '打开目录失败：' + String(error) });
+      } finally {
+        opening.current = false;
+        setInitializing(false);
       }
     },
     [setFolder, startProcessing, toast],
@@ -87,12 +111,8 @@ function MainPage() {
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    invoke<string | null>('get_current_folder')
-      .then((folder) => {
-        if (folder) void openFolder(folder);
-      })
-      .catch((error) => toast({ type: 'error', message: String(error) }));
-  }, [openFolder, toast]);
+    void openFolder(useAppStore.getState().lastFolder ?? undefined);
+  }, [openFolder]);
 
   // Events can arrive before the initial metadata snapshot, and again after group fusion.
   const pending = useRef(new Map<string, Score>());
@@ -144,18 +164,40 @@ function MainPage() {
   }, [groups, processingState, toast]);
 
   const processing = ['processing', 'analyzing', 'scanning', 'grouping'].includes(processingState);
+  const busy = processing || processingState === 'cancelling';
+  const ready = processingState === 'completed' && groups.length > 0;
+  useEffect(() => {
+    if (busy || exporting || panel || initializing) return;
+    let active = true;
+    const listener = getCurrentWebview().onDragDropEvent(({ payload }) => {
+      if (!active || opening.current) return;
+      setDragOver(payload.type === 'over' || payload.type === 'enter');
+      if (payload.type !== 'drop') return;
+      if (payload.paths.length !== 1) {
+        toast({ type: 'info', message: '请一次拖入一个照片文件夹' });
+        return;
+      }
+      void openFolder(payload.paths[0], true);
+    });
+    return () => {
+      active = false;
+      setDragOver(false);
+      void listener.then((unlisten) => unlisten());
+    };
+  }, [busy, exporting, panel, initializing, openFolder, toast]);
+
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (panel || exporting) return;
       if (e.key === 'Escape' && processing) void cancelProcessing();
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o' && !processing && !groups.length) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o' && !busy && !ready) {
         e.preventDefault();
         void openFolder();
       }
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [processing, cancelProcessing, openFolder, panel, exporting, groups]);
+  }, [processing, busy, cancelProcessing, openFolder, panel, exporting, ready]);
 
   async function exportSelection(retry?: ExportResult) {
     if (lock.current) return;
@@ -195,14 +237,9 @@ function MainPage() {
     if (panel === 'failures') errorDialog.current?.showModal();
   }, [panel]);
 
-  const ready = processingState === 'completed' && groups.length > 0;
   return (
     <div className={cls.container}>
-      <ProgressDialog
-        processingState={processing || processingState === 'cancelling' ? processingState : 'idle'}
-        progress={progress}
-        onCancel={cancelProcessing}
-      />
+      {dragOver && <div className={cls.drop} role="status">松开以打开照片文件夹</div>}
       <ExportProgressDialog progress={exportProgress} />
       {ready && metadata ? (
         <Workspace
@@ -219,24 +256,16 @@ function MainPage() {
           onHelp={() => setPanel('shortcuts')}
         />
       ) : (
-        <div className={cls.placeholder}>
-          <p className={cls.placeholderText}>
-            {ready
-              ? '正在准备照片…'
-              : processingState === 'completed'
-                ? '该目录下未找到图片文件'
-                : processingState === 'error'
-                  ? '无法处理此目录'
-                  : processingState === 'cancelled'
-                    ? '已取消处理'
-                    : ''}
-          </p>
-          {!ready && !processing && processingState !== 'cancelling' && (
-            <button className={cls.placeholderBtn} onClick={() => void openFolder()}>
-              选择文件夹
-            </button>
-          )}
-        </div>
+        (busy || ready || !initializing) && (
+          <FolderStatus
+            folder={currentFolder}
+            state={processingState}
+            progress={progress}
+            preparing={ready}
+            onCancel={cancelProcessing}
+            onOpen={openFolder}
+          />
+        )
       )}
       <SettingsPanel
         open={panel === 'settings'}

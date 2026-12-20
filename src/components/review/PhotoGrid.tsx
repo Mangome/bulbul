@@ -108,7 +108,7 @@ export function PhotoGrid({ view: v, loader, metadata, context }: Props) {
               >
                 <button
                   aria-label={label}
-                  aria-pressed={v.mode === 'grid' ? selected : undefined}
+                  aria-pressed={!review && !v.compare ? selected : undefined}
                   className={s.pic}
                   data-photo={hash}
                   onFocus={(e) => {
@@ -137,7 +137,7 @@ export function PhotoGrid({ view: v, loader, metadata, context }: Props) {
                       hash={hash}
                       orientation={meta?.orientation}
                       quality={
-                        zoomed && v.compare
+                          (zoomed && v.compare) || v.mode === 'single'
                           ? 'original'
                           : zoomed || width * window.devicePixelRatio > 600
                             ? 'medium'
@@ -158,14 +158,14 @@ export function PhotoGrid({ view: v, loader, metadata, context }: Props) {
                     <Icon name="pin" />
                   </button>
                 )}
-                {!v.compare && !review && v.hashes.length > 1 && hash === best && (
+                {v.mode === 'grid' && v.hashes.length > 1 && hash === best && (
                   <span className={s.best} title="组内合焦最高">
                     <Icon name="target" />
                   </span>
                 )}
                 <button
                   className={s.check}
-                  tabIndex={v.mode === 'grid' ? -1 : 0}
+                  tabIndex={v.compare || review ? 0 : -1}
                   aria-label={(selected ? '取消入选 ' : '入选 ') + name}
                   aria-pressed={selected}
                   onClick={() => v.pick(hash)}

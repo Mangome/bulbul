@@ -11,6 +11,7 @@ import type { Region } from '../data/regions';
 
 /** 持久化设置的结构 */
 export interface PersistedSettings {
+  lastFolder: string | null;
   theme: Theme;
   showDetectionOverlay: boolean;
   showImageInfo: boolean;
@@ -23,6 +24,7 @@ export interface PersistedSettings {
 }
 
 const DEFAULTS: PersistedSettings = {
+  lastFolder: null,
   theme: 'light',
   showDetectionOverlay: false,
   showImageInfo: false,
@@ -89,6 +91,7 @@ export async function loadSettings(): Promise<PersistedSettings> {
     // 兼容旧版 key:province
     const savedRegion = parsed.region ?? parsed.province;
     const result = {
+      lastFolder: typeof parsed.lastFolder === 'string' && parsed.lastFolder.trim() ? parsed.lastFolder : null,
       theme: parsed.theme === 'light' || parsed.theme === 'dark' ? parsed.theme : DEFAULTS.theme,
       showDetectionOverlay: typeof parsed.showDetectionOverlay === 'boolean' ? parsed.showDetectionOverlay : DEFAULTS.showDetectionOverlay,
       showImageInfo: typeof parsed.showImageInfo === 'boolean' ? parsed.showImageInfo : DEFAULTS.showImageInfo,

@@ -28,47 +28,33 @@
 - **WHEN** 组件需要引用样式
 - **THEN** SHALL 使用 `import styles from './Xxx.module.css'` 导入，类名通过 `styles.className` 引用
 
-### Requirement: WelcomePage 页面组件
+### Requirement: MainPage 工作区
 
-系统 SHALL 提供 `windows/WelcomePage.tsx` 组件，包含应用标题（Bulbul）、简介文字、「选择文件夹」按钮。点击按钮 SHALL 调用 fileService.selectFolder()，选择成功后调用 `open_main_window` 命令切换到主窗口。样式 SHALL 使用 CSS Module 实现。
-
-#### Scenario: 欢迎页渲染
-
-- **WHEN** WelcomePage 组件挂载
-- **THEN** SHALL 显示应用标题 "Bulbul" 和 "选择文件夹" 按钮
-
-#### Scenario: 选择文件夹并切换窗口
-
-- **WHEN** 用户点击 "选择文件夹" 按钮并选择了一个文件夹
-- **THEN** SHALL 调用 open_main_window 命令，传入文件夹路径
-
-### Requirement: MainPage 占位页面组件
-
-系统 SHALL 提供 `windows/MainPage.tsx` 组件作为主窗口页面，集成 PixiJS 画布、悬浮面板、控制栏、进度对话框。样式 SHALL 使用 CSS Module 实现。错误提示 SHALL 通过 Toast 通知展示，替代 `alert()`。
+系统 SHALL 在 `windows/MainPage.tsx` 内处理首次选择、上次目录重开、拖入目录、进度展示和选片。
 
 #### Scenario: 主页面渲染
 
-- **WHEN** MainPage 组件挂载
-- **THEN** SHALL 渲染主工作区，包含画布容器和悬浮 UI 层
+- **WHEN** 获得分组和元数据
+- **THEN** 在同一窗口内挂载 `Workspace`，提供 Canvas 2D 图片预览、导航和选片操作
 
 #### Scenario: 导出结果 Toast 通知
 
 - **WHEN** 导出操作完成
 - **THEN** SHALL 通过 Toast 组件展示结果信息，而非 `alert()`
 
-#### Scenario: 错误 Toast 通知
+#### Scenario: 打开失败
 
-- **WHEN** IPC 调用或处理过程中发生错误
-- **THEN** SHALL 通过 error 类型 Toast 展示错误信息
+- **WHEN** 无法加载上次的目录
+- **THEN** 在工作区显示重试和另选目录入口
 
-### Requirement: App.tsx 窗口路由
+### Requirement: App.tsx 初始化
 
-`App.tsx` SHALL 根据当前 Tauri 窗口 label 渲染对应的页面组件。SHALL 在最外层包裹 ErrorBoundary 和 ToastContainer。
+`App.tsx` SHALL 在初始化设置后直接挂载主页面，外层保留 ErrorBoundary 和 ToastContainer。
 
-#### Scenario: 正确路由到对应窗口
+#### Scenario: 设置加载
 
-- **WHEN** App 组件在 label 为 `welcome` 的窗口中加载
-- **THEN** SHALL 渲染 WelcomePage 组件
+- **WHEN** 应用启动
+- **THEN** 等待设置初始化，再选择直接打开上次目录或调用系统选择器
 
 #### Scenario: ErrorBoundary 和 ToastContainer 包裹
 

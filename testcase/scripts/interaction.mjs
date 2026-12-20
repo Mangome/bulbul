@@ -69,6 +69,8 @@ try {
       let next = 0;
       window.qa = {
         exports: [],
+        pickers: 0,
+        opened: [],
         emit: (event, payload) => {
           for (const id of listeners.get(event) ?? []) callbacks.get(id)?.({ event, payload, id });
         },
@@ -93,11 +95,15 @@ try {
             }
             case 'plugin:event|unlisten':
               return listeners.get(args.event)?.delete(args.eventId);
-            case 'get_current_folder':
-              return '/qa/晨间观鸟';
             case 'get_folder_info':
               return { name: '晨间观鸟', path: args.path, imageCount: 17, fileCount: 17 };
             case 'process_folder':
+              window.qa.opened.push(args.folderPath);
+              if (args.folderPath === '/qa/离线') throw Error('找不到目录');
+              if (args.folderPath === '/qa/空白') return { groups: [], totalImages: 0 };
+              if (args.folderPath === '/qa/取消') {
+                return new Promise((resolve) => { window.qa.finish = resolve; });
+              }
               if (args.folderPath.endsWith('另一目录')) {
                 const pictureHashes = Array.from({ length: 1000 }, (_, i) => 'large-' + i);
                 return {
@@ -123,7 +129,16 @@ try {
                   : '/temp/qa/bird0.jpg'
                 : '/src/assets/app-icon.png';
             case 'plugin:fs|exists':
-              return false;
+              return !!sessionStorage.settings;
+            case 'plugin:fs|read_text_file':
+              return Array.from(new TextEncoder().encode(sessionStorage.settings));
+            case 'plugin:fs|write_text_file':
+              sessionStorage.settings = new TextDecoder().decode(args);
+              return;
+            case 'cancel_processing':
+              window.qa.emit('processing-progress', { state: 'cancelled' });
+              window.qa.finish({ groups: [], totalImages: 0 });
+              return;
             case 'plugin:updater|check':
               return null;
             case 'select_export_dir':
@@ -140,7 +155,9 @@ try {
               };
             }
             case 'select_folder':
-              return '/qa/另一目录';
+              window.qa.pickers++;
+              if (sessionStorage.cancelPicker) return null;
+              return sessionStorage.settings ? '/qa/另一目录' : '/qa/晨间观鸟';
             case 'plugin:app|version':
               return '0.0.0';
             case 'get_cache_size':
@@ -158,6 +175,12 @@ try {
   );
   await page.goto('http://127.0.0.1:' + server.httpServer.address().port);
   await photo('0-0').waitFor();
+  assert.equal(await page.evaluate(() => window.qa.pickers), 1);
+  assert.equal(await page.evaluate(() => JSON.parse(sessionStorage.settings).lastFolder), '/qa/晨间观鸟');
+  await page.reload();
+  await photo('0-0').waitFor();
+  assert.equal(await page.evaluate(() => window.qa.pickers), 0);
+  assert.deepEqual(await page.evaluate(() => window.qa.opened), ['/qa/晨间观鸟']);
   await page.waitForFunction(
     () =>
       document.querySelector('[data-photo] canvas')?.width > 0 &&
@@ -169,6 +192,28 @@ try {
   const finder = page.locator('[data-finder]');
   const pose = () => finder.locator('i').getAttribute('style');
   await shot('initial');
+  await button('单张查看').click();
+  await page.locator('[data-mode="single"]').waitFor();
+  await key('ArrowRight');
+  await photo('0-1').waitFor();
+  await key('Space');
+  await button('已入选').waitFor();
+  await shot('single');
+  await page.mouse.move(400, 300);
+  await page.locator('[data-quiet="true"]').waitFor({ state: 'attached' });
+  await page.mouse.move(410, 300);
+  await page.locator('[data-quiet="false"]').waitFor({ state: 'attached' });
+  await key('d');
+  await photo('1-0').waitFor();
+  await key('a');
+  await key('f');
+  await count(1);
+  await key('Control+z');
+  await count(0);
+  await key('f');
+  await key('c');
+  assert.equal(await current('left'), '0-0');
+  await key('Escape');
   await photo('0-0').hover();
   await wait(380);
   assert.equal(await finder.count(), 0);
@@ -385,6 +430,31 @@ try {
   await key('ArrowRight');
   await page.locator('nav [aria-current=true][aria-label="large-1"]').waitFor();
   await count(0);
+  for (const [folder, message] of [['离线', '无法读取照片'], ['空白', '当前文件夹中没有可用照片'], ['取消', '已取消处理']]) {
+    await page.evaluate((name) => {
+      sessionStorage.settings = JSON.stringify({ lastFolder: '/qa/' + name });
+    }, folder);
+    await page.reload();
+    if (folder === '取消') {
+      await page.waitForFunction(() => Boolean(window.qa.finish));
+      await key('Escape');
+    }
+    await page.getByText(message, { exact: false }).waitFor();
+    assert.equal(await page.evaluate(() => window.qa.pickers), 0);
+    assert.equal(await page.evaluate(() => JSON.parse(sessionStorage.settings).lastFolder), '/qa/' + folder);
+  }
+  await page.evaluate(() => {
+    sessionStorage.removeItem('settings');
+    sessionStorage.cancelPicker = '1';
+  });
+  await page.reload();
+  await page.getByText('也可以直接拖入照片文件夹').waitFor();
+  assert.equal(await page.evaluate(() => window.qa.pickers), 1);
+  await page.evaluate(() => {
+    window.qa.emit('tauri://drag-drop', { paths: ['/qa/拖入'], position: { x: 50, y: 40 } });
+  });
+  await photo('0-0').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.qa.opened), ['/qa/拖入']);
   assert.deepEqual(errors, []);
   console.log(
     'PASS · 1000 帧首尾往返 / 窄屏 / 减少动态 / 设置重分组 / 全选 / 不留 / 短组平移 / 清空确认 / 12 帧跨屏 / 捏合两条路径 / 稳定定位 / 图钉 / 单帧 / 复核定位 / 撤销 / 导出取消与重试 / 目录隔离',

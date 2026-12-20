@@ -19,6 +19,7 @@ const SHORTCUTS: { keys: string; action: string }[] = [
   { keys: '方向键', action: '移动当前帧 / 切换右图' },
   { keys: '空格', action: '切换入选 / 返回原组' },
   { keys: 'C', action: '切换双图对比' },
+  { keys: 'F', action: '单张查看 / 返回连拍' },
   { keys: 'Z / 双指捏合', action: '同步缩放' },
   { keys: 'I', action: '照片信息' },
   { keys: 'Ctrl+A', action: '全选本组' },

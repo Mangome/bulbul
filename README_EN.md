@@ -27,7 +27,7 @@ Bulbul checks for updates when the main window opens. You can also check, downlo
 
 ## Cull your first burst
 
-1. **Open a folder.** Click **Select folder** (选择文件夹) on the welcome screen or drag a folder onto it. Bulbul scans only that folder and skips subfolders.
+1. **Open a folder.** Choose a photo folder in the system dialog on first launch. Bulbul reopens the last successfully loaded folder on subsequent launches. Picks last only for the current session. Drag in a folder or press `Ctrl+O` to switch. Bulbul skips subfolders.
 2. **Browse a burst.** Switch groups on the bottom filmstrip or open Group overview (更多操作 → 分组总览). Scroll through long bursts and click photos to toggle picks. Bird detection and scoring continue in the background.
 3. **Pin a reference.** Move the focus corners with the arrow keys and press `C`. The left shot stays fixed. Use the arrows or filmstrip to change the right shot, even across screens. Click the pin to swap sides or a checkmark to select either shot.
 4. **Review and export.** Open Picks (已选). Click a photo to return to its group or uncheck it to remove it. Clearing all picks requires confirmation. Export (导出) copies originals, adds `_1`, `_2`, etc. to avoid overwrites, and keeps your picks. If some copies fail, you can retry just those files.
@@ -58,6 +58,7 @@ Click the folder name to copy its full path. Use More (更多操作) to switch t
 | Move focus or switch the right shot | Arrow keys |
 | Toggle the current pick or right shot | Space |
 | Compare / zoom / photo information | `C` / `Z` / `I` |
+| View one photo / return to the burst | `F` |
 | Select the entire current group and keep other picks | `Ctrl+A` |
 | Undo selection | `Ctrl+Z` |
 | Restore full frame, then return to burst | `Esc` |

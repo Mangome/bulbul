@@ -12,14 +12,12 @@
   "app": {
     "windows": [
       {
-        "label": "welcome",
+        "label": "main",
         "title": "Bulbul",
-        "width": 500,
-        "height": 500,
-        "resizable": false,
+        "width": 1200,
+        "height": 900,
+        "maximized": true,
         "center": true,
-        "decorations": false,
-        "transparent": true,
         "visible": false
       }
     ],

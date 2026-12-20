@@ -9,6 +9,7 @@ import type {
 interface AppStoreState {
   // 状态
   currentFolder: string | null;
+  lastFolder: string | null;
   folderInfo: FolderInfo | null;
   groups: GroupData[];
   totalImages: number;
@@ -17,12 +18,13 @@ interface AppStoreState {
   progress: ProcessingProgress | null;
 
   // Actions
-  setFolder: (path: string, folderInfo: FolderInfo) => void;
+  setFolder: (path: string, folderInfo: FolderInfo | null) => void;
+  setLastFolder: (path: string | null) => void;
   setGroups: (groups: GroupData[], totalImages: number) => void;
   selectGroup: (groupId: number | null) => void;
   navigateGroup: (direction: 'prev' | 'next') => void;
   setProcessingState: (state: ProcessingState) => void;
-  updateProgress: (progress: ProcessingProgress) => void;
+  updateProgress: (progress: ProcessingProgress | null) => void;
   reset: () => void;
 }
 
@@ -38,9 +40,11 @@ const initialState = {
 
 export const useAppStore = create<AppStoreState>((set, get) => ({
   ...initialState,
+  lastFolder: null,
+  setLastFolder: (lastFolder) => set({ lastFolder }),
 
   setFolder: (path, folderInfo) =>
-    set({ currentFolder: path, folderInfo }),
+    set({ ...initialState, currentFolder: path, folderInfo }),
 
   setGroups: (groups, totalImages) =>
     set({ groups, totalImages, processingState: 'completed' }),

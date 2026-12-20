@@ -1,4 +1,5 @@
 import { useThemeStore } from './useThemeStore';
+import { useAppStore } from './useAppStore';
 import { useCanvasStore } from './useCanvasStore';
 import { useGroupingStore } from './useGroupingStore';
 import { useGeoStore } from './useGeoStore';
@@ -10,6 +11,7 @@ let initializationPromise: Promise<void> | null = null;
 /** 收集当前需要持久化的设置快照 */
 function collectSettings(): PersistedSettings {
   return {
+    lastFolder: useAppStore.getState().lastFolder,
     theme: useThemeStore.getState().theme,
     showDetectionOverlay: useCanvasStore.getState().showDetectionOverlay,
     showImageInfo: useCanvasStore.getState().showImageInfo,
@@ -48,6 +50,7 @@ export async function initSettings(): Promise<void> {
     const saved = await loadSettings();
 
     // 应用到各 store
+    useAppStore.getState().setLastFolder(saved.lastFolder);
     useThemeStore.getState().setTheme(saved.theme);
     if (saved.showDetectionOverlay) {
       useCanvasStore.getState().toggleDetectionOverlay();
@@ -70,6 +73,14 @@ export async function initSettings(): Promise<void> {
     }
 
     // 订阅变更，自动持久化
+    useAppStore.subscribe((state, prev) => {
+      if (state.lastFolder !== prev.lastFolder) {
+        if (saveTimer !== null) clearTimeout(saveTimer);
+        saveTimer = null;
+        void saveSettings(collectSettings());
+      }
+    });
+
     useThemeStore.subscribe(
       (state, prev) => {
         if (state.theme !== prev.theme) {

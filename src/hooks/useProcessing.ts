@@ -28,6 +28,12 @@ export function useProcessing(listenForProgress = true) {
   // focus_scoring 是后台异步阶段，不更新主 processingState（避免重新弹出进度对话框）
   useTauriEvents<ProcessingProgress>('processing-progress', (progress) => {
     if (!listenForProgress || progress.state === 'focus_scoring' || progress.state === 'completed') return;
+    const state = useAppStore.getState().processingState;
+    if (!['scanning', 'processing', 'analyzing', 'grouping'].includes(state)) return;
+    if (progress.state === 'cancelled') {
+      setProcessingState('cancelling'); // 等命令返回后再允许打开下一个目录
+      return;
+    }
     updateProgress(progress);
     setProcessingState(progress.state);
   });
@@ -35,6 +41,7 @@ export function useProcessing(listenForProgress = true) {
   const startProcessing = useCallback(
     async (folderPath: string, forceRefresh?: boolean) => {
       try {
+        updateProgress(null);
         setProcessingState('scanning');
         const { similarityThreshold, timeGapSeconds } = useGroupingStore.getState();
         const { selectedRegion } = useGeoStore.getState();
@@ -47,14 +54,20 @@ export function useProcessing(listenForProgress = true) {
           maxLng: selectedRegion?.maxLng,
           forceRefresh,
         });
+        // 取消和空目录都可能返回空分组，不能把取消覆盖成 completed。
+        if (useAppStore.getState().processingState === 'cancelling') {
+          setProcessingState('cancelled');
+          return;
+        }
         setGroups(result.groups, result.totalImages);
+        if (result.groups.length) useAppStore.getState().setLastFolder(folderPath);
       } catch (err) {
         console.error('处理失败:', err);
         const state = useAppStore.getState().processingState;
         setProcessingState(state === 'cancelling' || state === 'cancelled' ? 'cancelled' : 'error');
       }
     },
-    [setProcessingState, setGroups],
+    [setProcessingState, setGroups, updateProgress],
   );
 
   const cancelProcessing = useCallback(async () => {

@@ -1,13 +1,13 @@
 ## MODIFIED Requirements
 
-### Requirement: Welcome 窗口配置
+### Requirement: 主窗口配置
 
-`tauri.conf.json` 的 app.windows SHALL 配置一个窗口：label 为 `welcome`，title 为 `Bulbul`，width 为 600，height 为 450，resizable 为 false，center 为 true，decorations 为 true。
+`tauri.conf.json` 的 app.windows SHALL 配置唯一的 `main` 窗口，标题为 Bulbul，默认尺寸 1200×900，可调整大小。
 
-#### Scenario: Welcome 窗口尺寸正确
+#### Scenario: 主窗口显示
 
-- **WHEN** 应用启动
-- **THEN** Welcome 窗口尺寸 SHALL 为 600x450，不可调整大小
+- **WHEN** 应用启动，页面加载完成
+- **THEN** 显示最大化的主窗口
 
 ## ADDED Requirements
 

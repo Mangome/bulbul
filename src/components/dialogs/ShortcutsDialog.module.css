@@ -18,7 +18,9 @@
 
 .dialog {
   position: relative;
-  width: 320px;
+  width: min(320px, 95vw);
+  max-height: 92vh;
+  overflow-y: auto;
   padding: 16px;
   background: var(--color-bg-primary);
   border: 0.5px solid var(--panel-border);

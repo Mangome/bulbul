@@ -1,4 +1,6 @@
 const paths = {
+  expand: 'M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6',
+  collapse: 'M9 3v6H3m12-6v6h6m0 6h-6v6M9 21v-6H3',
   grid: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
   compare: 'M3 4h7v16H3zM14 4h7v16h-7z',
   undo: 'M9 4L3 10l6 6M3 10h11a6 6 0 0 1 0 12h-2',

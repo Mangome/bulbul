@@ -6,7 +6,7 @@ import { useSelectionStore } from '../../stores/useSelectionStore';
 import { candidate, clamp, grid } from './geometry';
 import { useLens } from './useLens';
 
-export type Mode = 'grid' | 'compare' | 'review';
+export type Mode = 'grid' | 'compare' | 'review' | 'single';
 
 function indexPhotos(groups: GroupData[]) {
   const photos = new Map<string, { groupIndex: number; name: string }>();
@@ -43,7 +43,7 @@ export function useReview(groups: GroupData[], metadata: Map<string, ImageMetada
   const other =
     right !== active && hashes.includes(right) ? right : candidate(hashes, active, active, 1);
   const frames = useMemo(
-    () => (mode === 'review' ? picked : compare && other ? [active, other] : hashes),
+    () => (mode === 'review' ? picked : mode === 'single' ? [active] : compare && other ? [active, other] : hashes),
     [mode, picked, compare, active, other, hashes],
   );
   const focus = mode === 'review' ? review : compare ? other! : active;
@@ -130,7 +130,8 @@ export function useReview(groups: GroupData[], metadata: Map<string, ImageMetada
     if (!focus) return;
     if (compare) setRight(candidate(hashes, active, focus, Math.sign(direction))!);
     else {
-      const hash = frames[clamp(frames.indexOf(focus) + direction, 0, frames.length - 1)];
+      const sequence = mode === 'single' ? hashes : frames;
+      const hash = sequence[clamp(sequence.indexOf(focus) + direction, 0, sequence.length - 1)];
       if (mode === 'review') setReviewHash(hash);
       else setCurrent(hash);
     }

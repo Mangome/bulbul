@@ -28,12 +28,7 @@ async function exercise({ folderPath, targetDir, count }) {
     const api = window.__TAURI_INTERNALS__;
     const label = api.metadata.currentWindow.label;
     await send({ label });
-    if (label === 'welcome') {
-      await until(() => document.querySelector('button'), '欢迎窗口');
-      await api.invoke('open_main_window', { folderPath });
-      return;
-    }
-    if (label !== 'main' || (await api.invoke('get_current_folder')) !== folderPath) return;
+    check(label === 'main', '应直接创建主窗口');
     const { useAppStore: app } = await import('/src/stores/useAppStore.ts');
     const { useSelectionStore: selection } = await import('/src/stores/useSelectionStore.ts');
     const { listen } = await import('/node_modules/@tauri-apps/api/event.js');
@@ -49,6 +44,7 @@ async function exercise({ folderPath, targetDir, count }) {
       photo(hash)?.querySelector('canvas')?.width > 0 &&
       photo(hash).querySelector('canvas').width !== 300;
     await until(() => find('[data-photo]'), '扫描与渲染', 160000);
+    check((await api.invoke('get_current_folder')) === folderPath, '当前目录不一致');
     const { groups, totalImages } = app.getState();
     const hashes = groups.flatMap((g) => g.pictureHashes);
     await send({ groups: groups.map((g) => g.imageCount), totalImages, progress: [...progress] });
@@ -167,6 +163,20 @@ try {
     plugins: [
       {
         name: 'bulbul-desktop-qa',
+        enforce: 'pre',
+        // 只在隔离的测试 WebView 中读写设置，避免启动时读取或覆盖用户的目录。
+        resolveId(id) {
+          if (id === '@tauri-apps/plugin-fs') return '\0qa-settings';
+        },
+        load(id) {
+          if (id === '\0qa-settings') return `
+            export const BaseDirectory = { AppData: 0 };
+            export const exists = async () => true;
+            export const mkdir = async () => {};
+            export const readTextFile = async () => sessionStorage.settings || ${JSON.stringify(JSON.stringify({ lastFolder: folderPath }))};
+            export const writeTextFile = async (_, value) => { sessionStorage.settings = value };
+          `;
+        },
         transformIndexHtml() {
           return [
             { tag: 'script', attrs: { type: 'module', src: '/__bulbul_qa.js' }, injectTo: 'body' },
