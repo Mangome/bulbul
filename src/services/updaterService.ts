@@ -33,7 +33,8 @@ export async function getCurrentVersion(): Promise<string> {
 
 export async function checkForUpdate(): Promise<CheckForUpdateResult> {
   const currentVersion = await getCurrentVersion();
-  const update = await check();
+  // 为每个清单端点设置超时，让插件在首选源不可达时及时尝试备用源。
+  const update = await check({ timeout: 10_000 });
 
   await disposePendingUpdate();
 

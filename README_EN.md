@@ -8,7 +8,7 @@
 [![React](https://img.shields.io/badge/React-18-61DAFB?logo=react)](https://react.dev)
 [![Rust](https://img.shields.io/badge/Rust-stable-CE422B?logo=rust)](https://www.rust-lang.org)
 
-[中文文档](README.md) · [Download Bulbul](https://github.com/Mangome/bulbul/releases)
+[中文文档](README.md) · [Download Bulbul](#download-and-install)
 
 **Shoot in bursts, cull with ease!**
 
@@ -18,12 +18,12 @@ Bulbul is a desktop app for bird photographers. It groups burst shots by capture
 
 ## Download and install
 
-Open [GitHub Releases](https://github.com/Mangome/bulbul/releases) and choose the installer for your platform under **Assets**.
+Choose an installer under **Assets** on [GitHub Releases](https://github.com/Mangome/bulbul/releases). The following links point to the latest stable version synced to the mainland China mirror.
 
-- **Windows x64** — Download the `.msi` file and double-click it to run the installer.
-- **macOS (Apple Silicon)** — Open the `_aarch64.dmg` file and drag Bulbul to Applications.
+- **Windows x64** — Download the [MSI installer](https://bulbul-releases-1317922524.cos.ap-guangzhou.myqcloud.com/releases/latest/bulbul-x64.msi) and double-click it to run it.
+- **macOS (Apple Silicon)** — Open the [DMG](https://bulbul-releases-1317922524.cos.ap-guangzhou.myqcloud.com/releases/latest/bulbul-aarch64.dmg) and drag Bulbul to Applications.
 
-Bulbul checks for updates when the main window opens. You can also check, download, and install updates under **Settings → Version updates** (设置 → 版本更新). If the check fails, download the installer from the releases page above.
+When the main window opens, Bulbul checks the mirror for updates and tries GitHub if it cannot connect. You can also check, download, and install updates under **Settings → Version updates** (设置 → 版本更新). If a download fails, use the links above to install manually.
 
 ## Cull your first burst
 

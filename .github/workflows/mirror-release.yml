@@ -1,0 +1,63 @@
+name: Mirror release to COS
+
+on:
+  release:
+    types: [published]
+  # 手动重试也只同步 GitHub 当前的最新正式版。
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mirror-release-to-cos
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Download published release assets
+        id: download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" > "$RUNNER_TEMP/release.json"
+          tag=$(jq -er '.tag_name' "$RUNNER_TEMP/release.json")
+          if [[ -n "$EVENT_TAG" && "$EVENT_TAG" != "$tag" ]]; then
+            echo "Skipping $EVENT_TAG because the latest release is $tag."
+            exit 0
+          fi
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/assets" \
+            --pattern latest.json --pattern '*.msi' --pattern '*.msi.sig' --pattern '*.dmg' \
+            --pattern '*.app.tar.gz' --pattern '*.app.tar.gz.sig'
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Test mirror logic and install COS SDK
+        if: steps.download.outputs.ready == 'true'
+        run: |
+          python -m unittest discover -s scripts -p 'test_mirror_release.py'
+          python -m pip install cos-python-sdk-v5==1.9.47
+
+      - name: Verify and mirror release
+        if: steps.download.outputs.ready == 'true'
+        env:
+          COS_BUCKET: ${{ vars.COS_BUCKET }}
+          COS_REGION: ${{ vars.COS_REGION }}
+          COS_BASE_URL: ${{ vars.COS_BASE_URL }}
+          COS_SECRET_ID: ${{ secrets.COS_SECRET_ID }}
+          COS_SECRET_KEY: ${{ secrets.COS_SECRET_KEY }}
+        run: python scripts/mirror_release.py "$RUNNER_TEMP/release.json" "$RUNNER_TEMP/assets"

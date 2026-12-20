@@ -8,7 +8,7 @@
 [![React](https://img.shields.io/badge/React-18-61DAFB?logo=react)](https://react.dev)
 [![Rust](https://img.shields.io/badge/Rust-stable-CE422B?logo=rust)](https://www.rust-lang.org)
 
-[English](README_EN.md) · [下载安装包](https://github.com/Mangome/bulbul/releases)
+[English](README_EN.md) · [下载安装包](#下载安装)
 
 **连拍一时爽，选片一直爽！**
 
@@ -18,12 +18,12 @@ Bulbul 是为观鸟摄影师设计的桌面选片工具。它把连拍照片按�
 
 ## 下载安装
 
-在 [GitHub Releases](https://github.com/Mangome/bulbul/releases) 的 **Assets** 中选择对应的安装包。
+可从国内镜像下载已同步的最新正式版。如果镜像还没同步或下载失败，请在 [GitHub Releases](https://github.com/Mangome/bulbul/releases) 的 **Assets** 中选择对应的安装包。
 
-- **Windows x64** 下载 `.msi`，双击运行安装程序。
-- **macOS（Apple Silicon）** 下载 `_aarch64.dmg`，打开后将 Bulbul 拖入「应用程序」。
+- **Windows x64** [下载安装包（.msi）](https://bulbul-releases-1317922524.cos.ap-guangzhou.myqcloud.com/releases/latest/bulbul-x64.msi)，双击运行安装程序。
+- **macOS（Apple Silicon）** [下载安装包（.dmg）](https://bulbul-releases-1317922524.cos.ap-guangzhou.myqcloud.com/releases/latest/bulbul-aarch64.dmg)，打开后将 Bulbul 拖入「应用程序」。
 
-进入主窗口后，Bulbul 会自动检查更新。也可以在 **设置 → 版本更新** 中手动检查、下载并安装。若检查失败，请从上方发布页下载安装包。
+进入主窗口后，Bulbul 会优先从国内镜像检查更新，镜像无法连接时会尝试 GitHub。也可以在 **设置 → 版本更新** 中手动检查、下载并安装。若下载中断，可通过上方链接手动安装。
 
 ## 开始选片
 

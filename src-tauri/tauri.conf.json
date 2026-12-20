@@ -64,6 +64,7 @@
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDRCM0ZFNUZBQzgwNDkwQzEKUldUQmtBVEkrdVUvUzFEUHJvbmVCd2h5SlNrZmNkcnFDTkkyUVhBakpMdWhoUWhEaXlRK0sxTisK",
       "endpoints": [
+        "https://bulbul-releases-1317922524.cos.ap-guangzhou.myqcloud.com/releases/latest.json",
         "https://github.com/Mangome/bulbul/releases/latest/download/latest.json"
       ],
       "windows": {
