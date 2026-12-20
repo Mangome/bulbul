@@ -25,6 +25,7 @@ pub struct ExportResult {
     pub total_count: usize,
     pub target_dir: String,
     pub failed_files: Vec<String>,
+    pub failed_hashes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -81,12 +82,14 @@ pub async fn export_images(
 
     let mut exported_count = 0usize;
     let mut failed_files: Vec<String> = Vec::new();
+    let mut failed_hashes = Vec::new();
     let start = Instant::now();
 
     for (idx, hash) in hashes.iter().enumerate() {
         let src_path = match hash_path_map.get(hash) {
             Some(p) => p,
             None => {
+                failed_hashes.push(hash.clone());
                 failed_files.push(format!("hash {} 未找到源文件", hash));
                 let _ = window.emit(
                     "export-progress",
@@ -113,15 +116,12 @@ pub async fn export_images(
                 format!("{}{}", hash, ext)
             });
 
-        // 处理文件名冲突
-        let dest_path = resolve_conflict(&target, &file_name).await;
-
-        // 复制文件
-        match tokio::fs::copy(src_path, &dest_path).await {
+        match copy_unique(src_path, &target, &file_name).await {
             Ok(_) => {
                 exported_count += 1;
             }
             Err(e) => {
+                failed_hashes.push(hash.clone());
                 failed_files.push(format!("{}: {}", file_name, e));
             }
         }
@@ -142,39 +142,54 @@ pub async fn export_images(
         total_count: total,
         target_dir,
         failed_files,
+        failed_hashes,
     })
 }
 
 // ─── 辅助函数 ─────────────────────────────────────────
 
-/// 解决文件名冲突：已存在时追加 _1, _2, ... 后缀
-async fn resolve_conflict(dir: &Path, file_name: &str) -> PathBuf {
-    let candidate = dir.join(file_name);
-    if !candidate.exists() {
-        return candidate;
+// Claim each destination atomically, even if two exports race for the same name.
+async fn copy_unique(src: &Path, dir: &Path, file_name: &str) -> std::io::Result<()> {
+    let mut input = tokio::fs::File::open(src).await?;
+    for n in 0.. {
+        let path = numbered_path(dir, file_name, n);
+        let mut output = match tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .await
+        {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        };
+        let result = async {
+            use tokio::io::AsyncWriteExt;
+            tokio::io::copy(&mut input, &mut output).await?;
+            output.flush().await
+        }
+        .await;
+        if result.is_err() {
+            drop(output);
+            let _ = tokio::fs::remove_file(&path).await;
+        }
+        return result;
     }
+    unreachable!()
+}
 
-    let stem = Path::new(file_name)
-        .file_stem()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| file_name.to_string());
-    let ext = Path::new(file_name)
+fn numbered_path(dir: &Path, file_name: &str, n: usize) -> PathBuf {
+    if n == 0 {
+        return dir.join(file_name);
+    }
+    let file = Path::new(file_name);
+    let stem = file.file_stem().unwrap_or_default().to_string_lossy();
+    let ext = file
         .extension()
         .map(|e| format!(".{}", e.to_string_lossy()))
         .unwrap_or_default();
-
-    let mut counter = 1u32;
-    loop {
-        let new_name = format!("{}_{}{}", stem, counter, ext);
-        let new_path = dir.join(&new_name);
-        if !new_path.exists() {
-            return new_path;
-        }
-        counter += 1;
-    }
+    dir.join(format!("{stem}_{n}{ext}"))
 }
-
-// ─── 测试 ─────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests {
@@ -183,8 +198,15 @@ mod tests {
     #[tokio::test]
     async fn test_resolve_conflict_no_conflict() {
         let dir = tempfile::tempdir().unwrap();
-        let result = resolve_conflict(dir.path(), "IMG_001.nef").await;
-        assert_eq!(result, dir.path().join("IMG_001.nef"));
+        let source = dir.path().join("source");
+        std::fs::write(&source, b"original").unwrap();
+        copy_unique(&source, dir.path(), "IMG_001.nef")
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read(dir.path().join("IMG_001.nef")).unwrap(),
+            b"original"
+        );
     }
 
     #[tokio::test]
@@ -192,8 +214,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         // 创建已存在的文件
         std::fs::write(dir.path().join("IMG_001.nef"), b"").unwrap();
-        let result = resolve_conflict(dir.path(), "IMG_001.nef").await;
-        assert_eq!(result, dir.path().join("IMG_001_1.nef"));
+        let source = dir.path().join("source");
+        std::fs::write(&source, b"original").unwrap();
+        copy_unique(&source, dir.path(), "IMG_001.nef")
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read(dir.path().join("IMG_001_1.nef")).unwrap(),
+            b"original"
+        );
     }
 
     #[tokio::test]
@@ -201,16 +230,47 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("IMG_001.nef"), b"").unwrap();
         std::fs::write(dir.path().join("IMG_001_1.nef"), b"").unwrap();
-        let result = resolve_conflict(dir.path(), "IMG_001.nef").await;
-        assert_eq!(result, dir.path().join("IMG_001_2.nef"));
+        let source = dir.path().join("source");
+        std::fs::write(&source, b"original").unwrap();
+        copy_unique(&source, dir.path(), "IMG_001.nef")
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read(dir.path().join("IMG_001_2.nef")).unwrap(),
+            b"original"
+        );
     }
 
     #[tokio::test]
     async fn test_resolve_conflict_no_extension() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("README"), b"").unwrap();
-        let result = resolve_conflict(dir.path(), "README").await;
-        assert_eq!(result, dir.path().join("README_1"));
+        let source = dir.path().join("source");
+        std::fs::write(&source, b"original").unwrap();
+        copy_unique(&source, dir.path(), "README").await.unwrap();
+        assert_eq!(
+            std::fs::read(dir.path().join("README_1")).unwrap(),
+            b"original"
+        );
+    }
+
+    #[tokio::test]
+    async fn concurrent_exports_do_not_overwrite_existing_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("bird.nef");
+        std::fs::write(&src, b"never change").unwrap();
+        let (first, second) = tokio::join!(
+            copy_unique(&src, dir.path(), "bird.nef"),
+            copy_unique(&src, dir.path(), "bird.nef")
+        );
+        first.unwrap();
+        second.unwrap();
+        for name in ["bird.nef", "bird_1.nef", "bird_2.nef"] {
+            assert_eq!(
+                std::fs::read(dir.path().join(name)).unwrap(),
+                b"never change"
+            );
+        }
     }
 
     #[test]
@@ -219,12 +279,14 @@ mod tests {
             exported_count: 5,
             total_count: 7,
             target_dir: "/exports".into(),
+            failed_hashes: vec!["failed-id".into()],
             failed_files: vec!["bad.nef: not found".into()],
         };
         let json = serde_json::to_value(&result).unwrap();
         assert_eq!(json["exportedCount"], 5);
         assert_eq!(json["totalCount"], 7);
         assert_eq!(json["targetDir"], "/exports");
+        assert_eq!(json["failedHashes"][0], "failed-id");
         assert_eq!(json["failedFiles"][0], "bad.nef: not found");
     }
 }

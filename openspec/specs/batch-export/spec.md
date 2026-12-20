@@ -1,23 +1,24 @@
-## ADDED Requirements
+## Purpose
+
+将会话中用户选中的原始文件复制到所选目录，报告逐项进度及失败明细，确保已有目标文件和原始文件保持不变。
+
+## Requirements
 
 ### Requirement: Rust 端批量文件复制
 
-`export_images` 命令 SHALL 接收 `hashes: Vec<String>` 和 `target_dir: String`，从 SessionState 的 `hash_path_map` 获取原始 RAW 文件路径，逐个通过 `tokio::fs::copy` 复制到目标目录，返回 `ExportResult { success_count, total_count, failed_files }`。
+系统 SHALL 按会话哈希复制原片，返回 exportedCount、totalCount、targetDir、failedFiles 和对应的 failedHashes。
 
 #### Scenario: 正常导出全部成功
-
-- **WHEN** 传入 5 个有效 hash 和可写的目标目录
-- **THEN** 5 个 RAW 文件被复制到目标目录，返回 `{ success_count: 5, total_count: 5, failed_files: [] }`
-
-#### Scenario: 部分文件复制失败
-
-- **WHEN** 传入 5 个 hash，其中 1 个源文件不存在
-- **THEN** 成功复制 4 个文件，失败的文件名记录到 failed_files，返回 `{ success_count: 4, total_count: 5, failed_files: ["missing.nef"] }`
+- **WHEN** 复制五个可用原片
+- **THEN** 成功数和总数均为五，两份失败数组均为空
 
 #### Scenario: 目标目录不存在时自动创建
+- **WHEN** 目标目录不存在且父目录可写
+- **THEN** 创建目录后复制
 
-- **WHEN** 指定的目标目录不存在
-- **THEN** 自动创建目标目录（含父目录），然后执行复制
+#### Scenario: 部分文件复制失败
+- **WHEN** 部分源文件不可用
+- **THEN** 继续复制其余项，失败原因和 hash 一一对应，已有同名文件保持不变
 
 ### Requirement: 文件名冲突重命名
 
@@ -63,14 +64,16 @@ Rust 端在每复制完一个文件后 SHALL emit `export-progress` 事件，pay
 
 ### Requirement: 前端导出流程编排
 
-前端 SHALL 编排完整的导出流程：获取选中 hashes → 调用 `select_export_dir` → 调用 `export_images` → 监听进度 → 展示结果。
+系统 SHALL 在用户选择目标后显示进度和结果，保留用户选择并支持仅重试失败项。
 
 #### Scenario: 完整导出流程
-
-- **WHEN** 用户触发导出（按钮或 Ctrl+E），且 SelectionStore 有选中图片
-- **THEN** 依次执行：打开目录选择对话框 → 用户选择目录 → 调用 Rust 导出 → 展示导出结果（成功数/失败数）→ 清除选中状态
+- **WHEN** 已选跨组照片后点击导出或使用组合键并确认目录
+- **THEN** 按选择快照复制原片，显示进度与结果，保留入选标记
 
 #### Scenario: 用户取消目录选择
+- **WHEN** 取消目录选择
+- **THEN** 不启动复制，不改选择
 
-- **WHEN** 用户在目录选择对话框中点击取消
-- **THEN** 导出流程终止，不执行复制操作
+#### Scenario: 部分失败后重试
+- **WHEN** 部分失败后重试
+- **THEN** 向同一目录仅提交失败 hash，成功项不重复复制，所有失败可查看

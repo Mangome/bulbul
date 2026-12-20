@@ -1,7 +1,7 @@
 // ============================================================
 // 键盘快捷键速查表 (ShortcutsDialog)
 //
-// 「?」键或「显示选项 → 键盘快捷键」触发的小型模态表。
+// 「?」键或「更多操作 → 快捷键」触发的小型模态表。
 // ============================================================
 
 import { useEffect } from 'react';
@@ -15,11 +15,15 @@ export interface ShortcutsDialogProps {
 }
 
 const SHORTCUTS: { keys: string; action: string }[] = [
-  { keys: '← → / A D / W S', action: '上一组 / 下一组' },
-  { keys: '空格', action: '选中 / 取消选中悬停图片' },
-  { keys: 'Ctrl+A', action: '全选当前组' },
-  { keys: 'Q / Esc', action: '清空选中' },
-  { keys: '长按图片', action: '放大镜查看局部' },
+  { keys: 'A D / W S', action: '上一组 / 下一组' },
+  { keys: '方向键', action: '移动当前帧 / 切换右图' },
+  { keys: '空格', action: '切换入选 / 返回原组' },
+  { keys: 'C', action: '切换双图对比' },
+  { keys: 'Z / 双指捏合', action: '同步缩放' },
+  { keys: 'I', action: '照片信息' },
+  { keys: 'Ctrl+A', action: '全选本组' },
+  { keys: 'Ctrl+Z', action: '撤销选片' },
+  { keys: 'Esc', action: '还原缩放 / 返回连拍' },
   { keys: '右键', action: '图片菜单' },
   { keys: 'Ctrl+O', action: '打开文件夹' },
   { keys: 'Ctrl+E', action: '导出选中图片' },
@@ -61,7 +65,7 @@ export function ShortcutsDialog({ open, onClose }: ShortcutsDialogProps) {
             <div className={cls.list}>
               {SHORTCUTS.map((s) => (
                 <div key={s.keys} className={cls.row}>
-                  <kbd className={cls.kbd}>{s.keys}</kbd>
+                  <kbd className={cls.kbd}>{/Mac/.test(navigator.platform) ? s.keys.replace('Ctrl+', '⌘') : s.keys}</kbd>
                   <span className={cls.action}>{s.action}</span>
                 </div>
               ))}

@@ -16,7 +16,7 @@ import type { ProcessingProgress } from '../types';
  * 不再依赖 processing-completed 事件来设置 groups，
  * 避免 React StrictMode double-fire 导致的事件监听器竞态。
  */
-export function useProcessing() {
+export function useProcessing(listenForProgress = true) {
   const {
     processingState,
     setProcessingState,
@@ -27,7 +27,7 @@ export function useProcessing() {
   // 监听进度事件（仅用于实时进度展示）
   // focus_scoring 是后台异步阶段，不更新主 processingState（避免重新弹出进度对话框）
   useTauriEvents<ProcessingProgress>('processing-progress', (progress) => {
-    if (progress.state === 'focus_scoring') return;
+    if (!listenForProgress || progress.state === 'focus_scoring' || progress.state === 'completed') return;
     updateProgress(progress);
     setProcessingState(progress.state);
   });
@@ -50,7 +50,8 @@ export function useProcessing() {
         setGroups(result.groups, result.totalImages);
       } catch (err) {
         console.error('处理失败:', err);
-        setProcessingState('error');
+        const state = useAppStore.getState().processingState;
+        setProcessingState(state === 'cancelling' || state === 'cancelled' ? 'cancelled' : 'error');
       }
     },
     [setProcessingState, setGroups],
@@ -68,7 +69,11 @@ export function useProcessing() {
   const regroupWith = useCallback(
     async (similarityThreshold: number, timeGapSeconds: number) => {
       try {
+        const before = useAppStore.getState();
+        if (before.processingState !== 'completed') return;
         const result = await processService.regroup(similarityThreshold, timeGapSeconds);
+        const current = useAppStore.getState();
+        if (before.currentFolder !== current.currentFolder || current.processingState !== 'completed') return;
         setGroups(result.groups, result.totalImages);
       } catch (err) {
         console.error('重分组失败:', err);

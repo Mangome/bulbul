@@ -821,11 +821,9 @@ mod tests {
     fn test_real_model_detection_with_nef() {
         // 运行方式：cargo test test_real_model_detection_with_nef -- --ignored --nocapture
 
-        let nef_path = std::path::Path::new("C:/Users/Mango/Desktop/11/DSC_9097.NEF");
-        if !nef_path.exists() {
-            println!("跳过：NEF 文件不存在: {:?}", nef_path);
-            return;
-        }
+        let nef_path = std::path::PathBuf::from(
+            std::env::var_os("BULBUL_TEST_NEF").expect("请设置 BULBUL_TEST_NEF 指向实拍 NEF 样本"),
+        );
 
         use crate::core::raw_parser::extract_largest_jpeg;
 

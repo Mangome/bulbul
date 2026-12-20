@@ -1,0 +1,72 @@
+{
+  "session_id": "20261220-burst-review",
+  "scope": "确认的连拍方案及项目全量回归，包括实拍模型和跨端测试",
+  "environment": "Windows，桌面 Tauri WebView2 与 Playwright Edge，公开 NEF 和横竖 JPEG 的隔离副本。桌面开发服务 127.0.0.1:5180。",
+  "change": "implement-burst-review",
+  "created_at": "2026-12-20T17:58:06.007185+08:00",
+  "confirmed_by": "预授权，用户要求按已确认方案开发、生成项目技能并执行全量测试，使用公开样本与隔离夹具",
+  "status": "done",
+  "execution": {
+    "schedule": "串行执行"
+  },
+  "testcases": {
+    "TC-001": {
+      "status": "通过",
+      "actualResult": "四项 v2 技能通过结构、禁词和占位符检查，qa_validate.py --strict 返回 0 错误 0 警告，openspec validate implement-burst-review --strict 通过。"
+    },
+    "TC-002": {
+      "status": "通过",
+      "actualResult": "npm run build 退出 0，TypeScript 与 Vite 通过，生成 dist/index.html。"
+    },
+    "TC-003": {
+      "status": "通过",
+      "actualResult": "npx vitest run 通过 26 个文件、256 个用例，0 失败。旧版独立画布用例含 React act 警告，主窗口行为另由 UI 回归验证。"
+    },
+    "TC-004": {
+      "status": "通过",
+      "actualResult": "cargo check --manifest-path src-tauri/Cargo.toml 退出 0，完成开发配置检查。"
+    },
+    "TC-005": {
+      "status": "通过",
+      "actualResult": "cargo test --manifest-path src-tauri/Cargo.toml -- --include-ignored --nocapture，新增 JPEG 无 EXIF 用例后复测，267 通过，0 失败，0 忽略。Nikon NEF 15037786 字节，成功提取并推理，未检出鸟，实拍模型用例通过。"
+    },
+    "TC-006": {
+      "status": "通过",
+      "actualResult": "node testcase/scripts/interaction.mjs 通过。12 帧跨屏、1000 帧首尾往返（网格和胶片条分别挂载少于 25 帧）、420 至 1280 像素宽度、减少动态效果、设置重分组、清空确认、短组平移、两种捏合事件、悬停不移动、稳定取景、双图、单帧、复核、撤销、主题、导出取消与仅重试失败项、目录隔离均通过。",
+      "attempts": [
+        {
+          "status": "失败",
+          "actualResult": "首轮在定位“切换目录”按钮时超时，前面取景、对比及导出断言已通过。",
+          "errorDescription": "自动化要求名称完全匹配，按钮实际包含 Ctrl+O。",
+          "at": "2026-12-20T18:14:18.668064+08:00"
+        }
+      ]
+    },
+    "TC-007": {
+      "status": "通过",
+      "actualResult": "cargo build --manifest-path src-tauri/Cargo.toml 退出 0，已生成 bulbul.exe。"
+    },
+    "TC-008": {
+      "status": "通过",
+      "actualResult": "node testcase/scripts/desktop.mjs 在 Windows WebView2 开发版通过。14 张混合文件形成 1、1、12 三组，NEF 预览 4928×3264，竖图、评分时滚动、跨组选择、重分组和复核通过。导出 2 张另注入 1 个无效 hash，进度到 3 且仅报告该项。14 张输入、14 个同名哨兵及两份输出逐字节校验通过。重开日志确认缓存全部命中，仍为 14 张。",
+      "attempts": [
+        {
+          "status": "失败",
+          "actualResult": "桌面程序首次完成扫描，仅显示 2 / 14 张。WebView 临时目录退出时仍在占用。",
+          "errorDescription": "12 张不含 EXIF 的普通 JPEG 被排除，日志报告 No Exif data found in JPEG。清理同时报 EPERM。",
+          "at": "2026-12-20T18:17:46.962798+08:00"
+        }
+      ]
+    },
+    "TC-009": {
+      "status": "阻塞",
+      "actualResult": "Windows 环境已经覆盖 Ctrl+滚轮及 WebKit gesture 事件序列，未在 MacBook 实机验证。",
+      "errorDescription": "本机为 Windows，未连接运行 macOS 的 MacBook，无法验证实际触控板的惯性与系统手势冲突。"
+    },
+    "TC-010": {
+      "status": "通过",
+      "actualResult": "以 ce8961b 为基线，OpenSpec 原 67 份规范中 58 份未通过。变更严格校验通过，归档后 68 份规范中 15 份通过，本次涉及的 6 份全部通过。其余 53 份与原校验结果逐条一致，48 份缺少 Purpose，5 份 Purpose 过短，无新增失败。见 evidence/openspec-baseline.json。"
+    }
+  },
+  "finished_at": "2026-12-20T18:23:55.453499+08:00"
+}

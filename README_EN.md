@@ -12,7 +12,7 @@
 
 **Shoot in bursts, cull with ease!**
 
-Bulbul is a desktop app for bird photographers. It groups burst shots by capture time and visual similarity. A crown marks the photo with the highest focus score in each group. Hover over a bird’s eye to check the detail, then export your picks from multiple groups in one go.
+Bulbul is a desktop app for bird photographers. It groups burst shots by capture time and visual similarity. Zoom the whole burst together, pin a reference shot, then review and export picks across groups.
 
 ![Bulbul showing burst shots and the group filmstrip](https://github.com/user-attachments/assets/01c337d0-4cf2-4a1e-b64b-c496ade316aa)
 
@@ -28,35 +28,39 @@ Bulbul checks for updates when the main window opens. You can also check, downlo
 ## Cull your first burst
 
 1. **Open a folder.** Click **Select folder** (选择文件夹) on the welcome screen or drag a folder onto it. Bulbul scans only that folder and skips subfolders.
-2. **Compare shots.** Scroll through the photos, click a group in the bottom filmstrip, or click the progress bar in the top center to see all groups. You can start browsing as soon as grouping finishes. Bird detection and focus scoring continue locally in the background.
-3. **Select and export.** Click a photo to select it or click again to deselect it. You can select across groups. Click **Export** (导出) and choose a destination. Bulbul copies the original RAW and non-RAW files unchanged. If a name is already in use, Bulbul adds `_1`, `_2`, and so on to the new copy.
+2. **Browse a burst.** Switch groups on the bottom filmstrip or open Group overview (更多操作 → 分组总览). Scroll through long bursts and click photos to toggle picks. Bird detection and scoring continue in the background.
+3. **Pin a reference.** Move the focus corners with the arrow keys and press `C`. The left shot stays fixed. Use the arrows or filmstrip to change the right shot, even across screens. Click the pin to swap sides or a checkmark to select either shot.
+4. **Review and export.** Open Picks (已选). Click a photo to return to its group or uncheck it to remove it. Clearing all picks requires confirmation. Export (导出) copies originals, adds `_1`, `_2`, etc. to avoid overwrites, and keeps your picks. If some copies fail, you can retry just those files.
 
 ### Grouping and focus scores
 
 Open **Settings → Grouping** (设置 → 分组参数) to adjust similarity (50%–100%, default 90%) and the time gap (1–120 seconds, default 10 seconds). If two separate actions end up in one group, raise the similarity threshold or shorten the gap. If a single burst splits across groups, try the opposite. Bulbul regroups the photos without rescanning the folder.
 
 - **Focus scores** range from 0 to 100. If a photo contains several birds, Bulbul scores the area around the bird it detected with the highest confidence. Photos with no detected bird have no score.
-- **The crown** marks the photo with the highest score in the group. It may move as more scores come in.
-- **The magnifier** appears on hover by default so you can inspect eyes and feathers. If you turn off **Hover magnifier** under **Settings → Interaction** (设置 → 交互 → 悬停放大镜), press and hold or drag with the left mouse button to magnify. Release to close.
+- **The target icon** marks the photo with the highest score in the group. It may move as more scores come in.
+- **Synchronized zoom.** Press `Z` or click the magnifier to center each photo on the detected bird or, if none was detected, on the frame center. You can also pinch over a photo. Click or drag the small navigator to adjust your view. Moving the pointer away leaves the crop in place. Two-finger scrolling pans a zoomed group that fits on screen and scrolls through longer groups.
 
 ### Bird identification and species counts
 
-- Under **View options** (显示选项), enable **Show bird detection boxes** (显示鸟种检测框). Green indicates species confidence of at least 85%, orange indicates 50% to under 85%, and yellow marks a bird without a species label. Identification confidence and focus score measure different things.
-- Choose the shooting location under **Region** (地区) to reclassify detected birds using local species distributions. If you haven't set a region when analysis first runs, Bulbul uses a reference area in central China.
+- Under **More → Settings** (更多操作 → 设置), enable **Bird detection boxes** (鸟种检测框). Green indicates species confidence of at least 85%, orange indicates 50% to under 85%, and yellow marks a bird without a species label. Identification confidence and focus score measure different things.
+- Choose the shooting location under **More → Shooting region** (更多操作 → 拍摄地域) to reclassify detected birds using local species distributions. If you haven't set a region when analysis first runs, Bulbul uses a reference area in central China.
 - Open **Species statistics** (鸟种统计) to see how many photos feature each species. A species counts once per photo when identification confidence reaches 85%. Photos with detected birds but no species meeting that threshold appear under **Unidentified** (未识别).
 
 ### Navigation and shortcuts
 
-Click the folder path at the top left to copy it. Use **View options** on the right to toggle the photo information overlay, RGB histogram, group highlighting, and dark theme. When the overlay is off, hover to see aperture, shutter speed, ISO, and other available details. Right-click a photo to open the original or show it in your file manager.
+Click the folder name to copy its full path. Use More (更多操作) to switch themes, open species counts, or change settings for photo information, detection boxes, and RGB histograms. Right-click a photo to open the original or show it in your file manager.
 
 | Action | Shortcut or mouse control |
 | --- | --- |
 | Open or switch folders | `Ctrl+O` |
 | Scroll vertically | Mouse wheel |
-| Previous / next group | `←` / `→`, `A` / `D`, or `W` / `S` |
-| Select or deselect a photo | Click it or hover and press Space |
+| Previous / next group | `A` / `D` or `W` / `S` |
+| Move focus or switch the right shot | Arrow keys |
+| Toggle the current pick or right shot | Space |
+| Compare / zoom / photo information | `C` / `Z` / `I` |
 | Select the entire current group and keep other picks | `Ctrl+A` |
-| Clear all selections | `Q` or `Esc` |
+| Undo selection | `Ctrl+Z` |
+| Restore full frame, then return to burst | `Esc` |
 | Export selected photos | `Ctrl+E` |
 | Show keyboard shortcuts | `?` |
 

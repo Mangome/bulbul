@@ -191,6 +191,8 @@ export interface ImageWithVersion {
 
 export class ImageLoader {
   private imageCache: ImageLRUCache;
+  private generation = 0;
+  private pins = new Map<string, number>();
   private pending = new Map<string, Promise<ImageWithVersion | null>>();
 
   constructor(cacheCapacity: number = 30) {
@@ -219,7 +221,7 @@ export class ImageLoader {
     try {
       return await loadPromise;
     } finally {
-      this.pending.delete(key);
+      if (this.pending.get(key) === loadPromise) this.pending.delete(key);
     }
   }
 
@@ -251,11 +253,18 @@ export class ImageLoader {
   }
 
   pinImage(hash: string): void {
+    this.pins.set(hash, (this.pins.get(hash) ?? 0) + 1);
     this.imageCache.pin(cacheKey(hash, 'medium'));
     this.imageCache.pin(cacheKey(hash, 'thumbnail'));
   }
 
   unpinImage(hash: string): void {
+    const remaining = (this.pins.get(hash) ?? 0) - 1;
+    if (remaining > 0) {
+      this.pins.set(hash, remaining);
+      return;
+    }
+    this.pins.delete(hash);
     this.imageCache.unpin(cacheKey(hash, 'medium'));
     this.imageCache.unpin(cacheKey(hash, 'thumbnail'));
   }
@@ -266,6 +275,8 @@ export class ImageLoader {
   }
 
   destroy(): void {
+    this.generation++;
+    this.pins.clear();
     this.pending.clear();
     this.imageCache.clear();
   }
@@ -276,8 +287,10 @@ export class ImageLoader {
     key: string,
   ): Promise<ImageWithVersion | null> {
     try {
+      const generation = this.generation;
       const url = await imageService.getImageUrl(hash, size);
       const image = await loadImageFromUrl(url);
+      if (generation !== this.generation) { image.close(); return null; }
       this.imageCache.set(key, image);
       const version = this.imageCache.getVersion(key);
       return { image, key, version };

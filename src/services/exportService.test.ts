@@ -42,7 +42,7 @@ describe('exportService', () => {
       exportedCount: 2,
       totalCount: 2,
       targetDir: 'D:\\exports',
-      failedFiles: [],
+      failedFiles: [], failedHashes: [],
     };
     mockInvoke
       .mockResolvedValueOnce('D:\\exports') // select_export_dir
@@ -68,7 +68,7 @@ describe('exportService', () => {
       exportedCount: 1,
       totalCount: 1,
       targetDir: 'D:\\out',
-      failedFiles: [],
+      failedFiles: [], failedHashes: [],
     };
     mockInvoke
       .mockResolvedValueOnce('D:\\out')
@@ -88,7 +88,7 @@ describe('exportService', () => {
       exportedCount: 2,
       totalCount: 2,
       targetDir: 'D:\\exports',
-      failedFiles: [],
+      failedFiles: [], failedHashes: [],
     };
 
     let capturedListener: ((event: { payload: ExportProgress }) => void) | null = null;
@@ -116,12 +116,27 @@ describe('exportService', () => {
     const result = await runExportFlow(['h1', 'h2'], (p) => progressCalls.push(p));
 
     expect(result.success).toBe(true);
-    expect(progressCalls).toHaveLength(2);
+    expect(progressCalls).toHaveLength(3);
+    expect(progressCalls.shift()).toEqual({ current: 0, total: 2, elapsedMs: 0 });
     expect(progressCalls[0]).toEqual({
       current: 1, total: 2, currentFile: 'IMG_001.nef', elapsedMs: 5000,
     });
     expect(progressCalls[1]).toEqual({
       current: 2, total: 2, currentFile: 'IMG_002.nef', elapsedMs: 12000,
     });
+  });
+
+  it('失败重试复用原目录，不再打开目录选择', async () => {
+    mockInvoke.mockResolvedValueOnce({ exportedCount: 1, failedHashes: [], failedFiles: [] });
+    await runExportFlow(['bad'], undefined, 'out');
+    expect(mockInvoke).toHaveBeenCalledTimes(1);
+    expect(mockInvoke).toHaveBeenCalledWith('export_images', { hashes: ['bad'], targetDir: 'out' });
+  });
+  it('目录选择和事件订阅抛错不会启动复制', async () => {
+    mockInvoke.mockRejectedValueOnce(new Error('picker'));
+    expect((await runExportFlow(['a'])).error).toBe('picker');
+    mockListen.mockRejectedValueOnce(new Error('listener'));
+    expect((await runExportFlow(['a'], () => {}, 'out')).error).toBe('listener');
+    expect(mockInvoke).toHaveBeenCalledTimes(1);
   });
 });

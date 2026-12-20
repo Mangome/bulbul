@@ -143,10 +143,9 @@ export function SettingsPanel({ open, onClose, onCacheCleared, onOpenAbout, proc
   const setSimilarityThreshold = useGroupingStore((s) => s.setSimilarityThreshold);
   const setTimeGapSeconds = useGroupingStore((s) => s.setTimeGapSeconds);
   const hasGroups = useAppStore((s) => s.groups.length > 0);
-  const magnifierOnHover = useCanvasStore((s) => s.magnifierOnHover);
-  const toggleMagnifierOnHover = useCanvasStore((s) => s.toggleMagnifierOnHover);
+  const view = useCanvasStore();
   const currentFolder = useAppStore((s) => s.currentFolder);
-  const { startProcessing, cancelProcessing, regroupWith } = useProcessing();
+  const { startProcessing, cancelProcessing, regroupWith } = useProcessing(false);
 
   // 处理是否处于活跃状态
   const isActive = processingState === 'scanning'
@@ -172,6 +171,10 @@ export function SettingsPanel({ open, onClose, onCacheCleared, onOpenAbout, proc
 
   const regroupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cancelAndClearRef = useRef(false);
+
+  useEffect(() => () => {
+    if (regroupTimerRef.current) clearTimeout(regroupTimerRef.current);
+  }, [currentFolder]);
 
   const isUpdateBusy = updateStatus === 'checking'
     || updateStatus === 'downloading'
@@ -448,16 +451,9 @@ export function SettingsPanel({ open, onClose, onCacheCleared, onOpenAbout, proc
                   <span className={cls.groupTitle}>交互</span>
                 </div>
 
-                <ToggleRow
-                  label="悬停放大镜"
-                  checked={magnifierOnHover}
-                  onToggle={toggleMagnifierOnHover}
-                />
-                <p className={cls.hint}>
-                  {magnifierOnHover
-                    ? '鼠标停留在图片上即可查看放大细节'
-                    : '关闭后需长按图片查看放大细节'}
-                </p>
+                <ToggleRow label="常驻照片信息" checked={view.showImageInfo} onToggle={view.toggleImageInfo} />
+                <ToggleRow label="鸟种检测框" checked={view.showDetectionOverlay} onToggle={view.toggleDetectionOverlay} />
+                <ToggleRow label="直方图" checked={view.showHistogram} onToggle={view.toggleHistogram} />
               </div>
 
               {/* ── 缓存管理 ── */}

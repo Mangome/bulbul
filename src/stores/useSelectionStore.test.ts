@@ -4,10 +4,7 @@ import { useSelectionStore } from './useSelectionStore';
 describe('useSelectionStore', () => {
   beforeEach(() => {
     // 每个测试前重置 store
-    useSelectionStore.setState({
-      selectedHashes: new Set<string>(),
-      selectedCount: 0,
-    });
+    useSelectionStore.getState().resetSelection();
   });
 
   // ── toggleSelection ──
@@ -107,5 +104,29 @@ describe('useSelectionStore', () => {
     const state = useSelectionStore.getState();
     expect(state.selectedCount).toBe(1);
     expect(state.selectedHashes.has('g2_h1')).toBe(true);
+  });
+
+  it('跨组选择、清空、撤销和重分组仅保留有效 hash', () => {
+    const actions = useSelectionStore.getState();
+    actions.toggleSelection('one');
+    actions.selectAllInGroup(['two', 'three']);
+    actions.clearSelection();
+    actions.reconcile(new Set(['one', 'three']));
+    actions.undo();
+    expect([...useSelectionStore.getState().selectedHashes]).toEqual(['one', 'three']);
+    actions.undo();
+    expect(useSelectionStore.getState().selectedCount).toBe(1);
+    actions.resetSelection();
+    actions.undo();
+    expect(useSelectionStore.getState().selectedCount).toBe(0);
+  });
+
+  it('本组不留后重新选择可以撤销', () => {
+    const actions = useSelectionStore.getState();
+    actions.toggleSkip(['x','y']);
+    actions.toggleSelection('y');
+    expect(useSelectionStore.getState().skipped.has('y')).toBe(false);
+    actions.undo();
+    expect(useSelectionStore.getState().skipped.size).toBe(2);
   });
 });

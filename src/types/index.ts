@@ -173,4 +173,5 @@ export interface ExportResult {
   totalCount: number;
   targetDir: string;
   failedFiles: string[];
+  failedHashes: string[];
 }

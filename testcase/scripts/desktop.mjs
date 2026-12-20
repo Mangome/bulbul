@@ -1,0 +1,241 @@
+// Exercise only an isolated development build and local copies of public samples.
+// No QA entry point is added to the normal Vite config or the distributed app.
+import { createServer } from 'vite';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve, dirname } from 'node:path';
+import { rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import assert from 'node:assert/strict';
+
+async function exercise({ folderPath, targetDir, count }) {
+  if (!window.__TAURI_INTERNALS__) return;
+  const send = (data) => fetch('/__bulbul_qa', { method: 'POST', body: JSON.stringify(data) });
+  const check = (condition, message) => {
+    if (!condition) throw Error(message);
+  };
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  const until = async (fn, label, timeout = 9000) => {
+    const start = performance.now();
+    while (!fn()) {
+      if (performance.now() - start > timeout)
+        throw Error(label + ' / ' + document.body.innerText.slice(0, 160));
+      await pause(60);
+    }
+  };
+  try {
+    const api = window.__TAURI_INTERNALS__;
+    const label = api.metadata.currentWindow.label;
+    await send({ label });
+    if (label === 'welcome') {
+      await until(() => document.querySelector('button'), '欢迎窗口');
+      await api.invoke('open_main_window', { folderPath });
+      return;
+    }
+    if (label !== 'main' || (await api.invoke('get_current_folder')) !== folderPath) return;
+    const { useAppStore: app } = await import('/src/stores/useAppStore.ts');
+    const { useSelectionStore: selection } = await import('/src/stores/useSelectionStore.ts');
+    const { listen } = await import('/node_modules/@tauri-apps/api/event.js');
+    const progress = new Set();
+    let scores = 0,
+      exported = 0;
+    await listen('processing-progress', ({ payload }) => progress.add(payload.state));
+    await listen('focus-score-update', () => scores++);
+    await listen('export-progress', ({ payload }) => (exported = payload.current));
+    const find = (selector) => document.querySelector(selector);
+    const photo = (hash) => find('[data-photo="' + hash + '"]');
+    const visible = (hash) =>
+      photo(hash)?.querySelector('canvas')?.width > 0 &&
+      photo(hash).querySelector('canvas').width !== 300;
+    await until(() => find('[data-photo]'), '扫描与渲染', 160000);
+    const { groups, totalImages } = app.getState();
+    const hashes = groups.flatMap((g) => g.pictureHashes);
+    await send({ groups: groups.map((g) => g.imageCount), totalImages, progress: [...progress] });
+    check(totalImages === count && hashes.length === count, '混合目录总数不一致');
+    await until(() => visible(hashes[0]), '首图未载入');
+    if (sessionStorage.getItem('reopen')) {
+      check(JSON.stringify(hashes) === sessionStorage.getItem('reopen'), '缓存重开改变照片顺序');
+      check(!progress.has('analyzing'), '缓存重开重复分析');
+      await send({ done: true, reopened: totalImages });
+      return;
+    }
+    const meta = await api.invoke('get_batch_metadata', { hashes });
+    const info = groups.flatMap((g, i) =>
+      g.pictureHashes.map((hash, j) => ({ hash, i, name: g.pictureNames[j] })),
+    );
+    const raw = info.find((p) => p.name.toLowerCase().endsWith('.nef'));
+    const portrait = info.find((p) => p.name === 'portrait.jpg');
+    check(
+      raw && portrait && meta[portrait.hash].imageWidth < meta[portrait.hash].imageHeight,
+      '缺少竖幅或 NEF',
+    );
+    const original = await api.invoke('get_image_url', { hash: raw.hash, size: 'original' });
+    const img = new Image();
+    img.src = api.convertFileSrc(original);
+    await img.decode();
+    check(img.width > 600, 'NEF 未提取预览');
+    const go = async (index) => {
+      const first = groups[index].pictureHashes[0];
+      document.querySelectorAll('nav [aria-current]')[index].click();
+      await until(() => visible(first), '分组首图');
+    };
+    const large = groups.findIndex((g) => g.imageCount >= 12);
+    check(large !== -1, '需要同组连拍');
+    await go(large);
+    const viewport = find('[data-viewport]');
+    const seq = groups[large].pictureHashes;
+    photo(seq[0]).click();
+    await until(() => selection.getState().selectedCount === 1, '连拍选片');
+    viewport.scrollTop = viewport.scrollHeight;
+    await until(() => visible(seq.at(-1)), '长组末帧');
+    check(viewport.scrollTop > 0, '未发生滚动');
+    await go(raw.i);
+    photo(raw.hash).click();
+    await until(() => selection.getState().selectedCount === 2, '跨组选择');
+    await go(portrait.i);
+    await until(() => visible(portrait.hash), '竖幅渲染');
+    const canvas = photo(portrait.hash).querySelector('canvas');
+    check(canvas.height > canvas.width, '竖幅被翻转');
+    const before = [...selection.getState().selectedHashes];
+    const result = await api.invoke('regroup', { similarityThreshold: 99, timeGapSeconds: 2 });
+    app.getState().setGroups(result.groups, result.totalImages);
+    await pause(200);
+    check(
+      JSON.stringify(before) === JSON.stringify([...selection.getState().selectedHashes]),
+      '重分组丢失选择',
+    );
+    Array.from(document.querySelectorAll('header button'))
+      .find((el) => el.textContent.includes('已选'))
+      .click();
+    await until(() => find('[data-mode="review"]') && before.every(visible), '跨组复核');
+    const output = await api.invoke('export_images', {
+      hashes: [...before, 'missing-qa-photo'],
+      targetDir,
+    });
+    await until(() => exported === 3, '导出进度');
+    check(
+      output.exportedCount === 2 &&
+        output.failedHashes.length === 1 &&
+        output.failedHashes[0] === 'missing-qa-photo',
+      '导出统计',
+    );
+    await until(() => scores > 0, '后台评分', 60000);
+    await send({
+      selected: before.map((h) => info.find((p) => p.hash === h).name),
+      scores,
+      exported,
+      raw: [img.width, img.height],
+      regroup: result.groups.length,
+    });
+    sessionStorage.setItem('reopen', JSON.stringify(hashes));
+    await pause(500);
+    location.reload();
+  } catch (e) {
+    await send({ error: String(e), stack: e?.stack?.slice(0, 480) });
+  }
+}
+
+assert.equal(process.platform, 'win32', '此脚本使用 Windows WebView2 开发版');
+const samples = resolve(process.env.BULBUL_QA_SAMPLES || 'temp/qa');
+const temp = mkdtempSync(join(tmpdir(), 'bulbul-qa-'));
+const folderPath = join(temp, '连拍');
+const targetDir = join(temp, 'export');
+let server, child, timer, selected;
+let trace = '';
+try {
+  mkdirSync(folderPath);
+  mkdirSync(targetDir);
+  const originals = new Map();
+  function fixture(source, name) {
+    copyFileSync(source, join(folderPath, name));
+    originals.set(name, readFileSync(source));
+    writeFileSync(join(targetDir, name), 'sentinel');
+  }
+  for (let i = 0; i < 12; i++)
+    fixture(join(samples, 'bird0.jpg'), 'burst' + String(i).padStart(2, '0') + '.jpg');
+  fixture(join(samples, 'bird1.jpg'), 'portrait.jpg');
+  fixture(process.env.BULBUL_TEST_NEF || join(samples, 'nikon.NEF'), 'raw.NEF');
+  let done, fail;
+  const result = new Promise((resolve, reject) => {
+    done = resolve;
+    fail = reject;
+  });
+  const config = JSON.stringify({ folderPath, targetDir, count: originals.size });
+  server = await createServer({
+    server: { host: '127.0.0.1', port: 5180, strictPort: true, hmr: false },
+    plugins: [
+      {
+        name: 'bulbul-desktop-qa',
+        transformIndexHtml() {
+          return [
+            { tag: 'script', attrs: { type: 'module', src: '/__bulbul_qa.js' }, injectTo: 'body' },
+          ];
+        },
+        configureServer(server) {
+          server.middlewares.use('/__bulbul_qa.js', (_, res) => {
+            res.setHeader('Content-Type', 'text/javascript');
+            res.end('(' + exercise.toString() + ')(' + config + ');');
+          });
+          server.middlewares.use('/__bulbul_qa', (req, res) => {
+            let body = '';
+            req.on('data', (chunk) => (body += chunk));
+            req.on('end', () => {
+              res.end('ok');
+              try {
+                const report = JSON.parse(body);
+                console.log(report);
+                if (report.selected) selected = report.selected;
+                if (report.error) fail(Error(report.error));
+                if (report.done) done();
+              } catch (error) {
+                fail(error);
+              }
+            });
+          });
+        },
+      },
+    ],
+  });
+  await server.listen();
+  child = spawn(resolve('src-tauri/target/debug/bulbul.exe'), [], {
+    windowsHide: true,
+    cwd: resolve('src-tauri'),
+    env: { ...process.env, WEBVIEW2_USER_DATA_FOLDER: join(temp, 'webview') },
+  });
+  for (const stream of [child.stdout, child.stderr])
+    stream.setEncoding('utf8').on('data', (chunk) => {
+      trace += chunk;
+    });
+  child.once('error', fail);
+  child.once('exit', (code) => fail(Error('桌面程序提前退出 ' + code)));
+  timer = setTimeout(() => fail(Error('桌面回归超时')), 240000);
+  await result;
+  assert.match(trace, /缓存全部命中/);
+  assert.equal(selected.length, 2);
+  assert.equal(readdirSync(targetDir).length, originals.size + selected.length);
+  for (const [name, bytes] of originals) {
+    assert.ok(readFileSync(join(folderPath, name)).equals(bytes), name);
+    assert.equal(readFileSync(join(targetDir, name), 'utf8'), 'sentinel');
+    if (selected.includes(name)) {
+      const copy = name.replace(/(\.[^.]+)$/, '_1$1');
+      assert.ok(readFileSync(join(targetDir, copy)).equals(bytes), copy);
+    }
+  }
+  console.log(
+    'PASS · Tauri / 真实预览 / 滚动 / 跨组复核 / 重分组 / 导出逐字节一致 / 同名保护 / 缓存重开',
+  );
+} catch (error) {
+  console.error(trace.slice(-1100));
+  throw error;
+} finally {
+  clearTimeout(timer);
+  if (child?.pid && child.exitCode === null && child.signalCode === null) {
+    const exit = once(child, 'exit');
+    child.kill();
+    await exit;
+  }
+  await server?.close();
+  if (dirname(temp) === tmpdir() && temp.startsWith(join(tmpdir(), 'bulbul-qa-')))
+    await rm(temp, { recursive: true, force: true, maxRetries: 8, retryDelay: 300 });
+}

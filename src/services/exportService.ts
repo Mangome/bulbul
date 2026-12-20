@@ -61,24 +61,20 @@ export interface ExportFlowResult {
 export async function runExportFlow(
   hashes: string[],
   onProgress?: (progress: ExportProgress) => void,
+  destination?: string,
 ): Promise<ExportFlowResult> {
   if (hashes.length === 0) {
     return { success: false, cancelled: false, error: '没有选中图片' };
   }
 
-  // 选择目标目录
-  const targetDir = await selectExportDir();
-  if (!targetDir) {
-    return { success: false, cancelled: true };
-  }
-
-  // 监听进度
   let unlisten: UnlistenFn | null = null;
-  if (onProgress) {
-    unlisten = await onExportProgress(onProgress);
-  }
-
   try {
+    const targetDir = destination ?? await selectExportDir();
+    if (!targetDir) return { success: false, cancelled: true };
+    if (onProgress) {
+      unlisten = await onExportProgress(onProgress);
+      onProgress({ current: 0, total: hashes.length, elapsedMs: 0 });
+    }
     const result = await exportImages(hashes, targetDir);
     return { success: true, cancelled: false, result };
   } catch (e) {

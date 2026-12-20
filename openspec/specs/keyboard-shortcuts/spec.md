@@ -1,32 +1,12 @@
+## Purpose
+
+规定主窗口中逐帧查看、分组切换、选片和导出快捷键的作用范围及优先级，保护输入、弹窗操作及已有选片结果。
+
 ## Requirements
-
-### Requirement: W/S 键分组切换
-useKeyboard hook SHALL 监听 W 和 S 键，触发纵向滚动到上/下一组的位置，支持首尾循环。
-
-#### Scenario: 按 S 键滚动到下一组
-- **WHEN** 当前视口在分组 2 的位置（共 5 组），用户按下 S 键
-- **THEN** 画布 SHALL 平滑滚动到分组 3 的 offsetY 位置
-
-#### Scenario: 按 W 键滚动到上一组
-- **WHEN** 当前视口在分组 2 的位置，用户按下 W 键
-- **THEN** 画布 SHALL 平滑滚动到分组 1 的 offsetY 位置
-
-#### Scenario: 末尾循环到开头
-- **WHEN** 当前视口在最后一个分组，用户按下 S 键
-- **THEN** 画布 SHALL 滚动到第一个分组的 offsetY 位置
-
-#### Scenario: 开头循环到末尾
-- **WHEN** 当前视口在第一个分组，用户按下 W 键
-- **THEN** 画布 SHALL 滚动到最后一个分组的 offsetY 位置
-
-#### Scenario: 滚动动画
-- **WHEN** W/S 键触发分组切换
-- **THEN** 画布 SHALL 使用 easeOutQuart 缓动平滑滚动到目标位置
-- **AND** 动画期间用户可中断（新的 W/S 或滚轮操作取消当前动画）
 
 ### Requirement: Ctrl 组合键
 
-useKeyboard hook SHALL 监听以下 Ctrl 组合键：
+工作区 SHALL 支持以下组合键，macOS 可用 Command 代替 Ctrl。
 
 - `Ctrl+O`: 打开文件夹选择对话框
 - `Ctrl+E`: 导出选中图片
@@ -34,7 +14,7 @@ useKeyboard hook SHALL 监听以下 Ctrl 组合键：
 
 #### Scenario: Ctrl+A 全选当前分组
 
-- **WHEN** selectedGroupId 指向一个有 10 张图片的分组，用户按 Ctrl+A
+- **WHEN** 在连拍视图中，selectedGroupId 指向一个有 10 张图片的分组，用户按 Ctrl+A
 - **THEN** 该分组的 10 张图片全部加入 SelectionStore 的 selectedHashes
 
 #### Scenario: Ctrl+E 触发导出
@@ -45,51 +25,45 @@ useKeyboard hook SHALL 监听以下 Ctrl 组合键：
 #### Scenario: Ctrl+O 打开文件夹
 
 - **WHEN** 用户按 Ctrl+O
-- **THEN** 调用 fileService 打开文件夹选择对话框
-
-### Requirement: Escape 键多功能
-
-useKeyboard hook SHALL 监听 Escape 键，根据当前状态执行不同操作。
-
-#### Scenario: 有选中图片时清除选择
-
-- **WHEN** SelectionStore 中有选中图片，用户按 Escape
-- **THEN** 调用 clearSelection 清除所有选中
-
-#### Scenario: 处理中按 Escape 取消
-
-- **WHEN** processingState 为 processing/scanning/analyzing/grouping，用户按 Escape
-- **THEN** 触发取消处理流程
+- **THEN** 打开文件夹选择对话框
 
 ### Requirement: 输入框聚焦时跳过快捷键
 
-当 document.activeElement 为 input、textarea 或 contenteditable 元素时，useKeyboard hook SHALL 跳过所有快捷键处理。
+当 document.activeElement 为 input、textarea 或 contenteditable 元素时，工作区 SHALL 跳过所有快捷键处理。
 
 #### Scenario: 输入框聚焦时按 W
 
 - **WHEN** 用户在输入框中聚焦，按下 W 键
 - **THEN** 不触发分组切换，字符正常输入到输入框
 
-### Requirement: Canvas 事件处理中的全局快捷键
-Canvas 的键盘事件 SHALL 支持 W/S 纵向分组滚动、Q 取消选中、Ctrl+A 全选当前分组。
+### Requirement: 连拍分组导航
 
-#### Scenario: W 键滚动到上一组
-- **WHEN** 用户按下 W 键（keydown）
-- **THEN** 画布 SHALL 平滑滚动到上一个分组的 offsetY 位置
+系统 SHALL 在连拍中用 A/D 或 W/S 切换分组。
 
-#### Scenario: S 键滚动到下一组
-- **WHEN** 用户按下 S 键
-- **THEN** 画布 SHALL 平滑滚动到下一个分组的 offsetY 位置
+#### Scenario: 按 D 进入下一组
+- **WHEN** 按 D 进入下一组
+- **THEN** 同步分组索引、实际 ID 和胶片条，首尾不越界
 
-#### Scenario: Q 键取消全选
-- **WHEN** 用户按下 Q 键
-- **THEN** 调用 useSelectionStore.clearSelection()
-- **AND** syncSelectionVisuals()
-- **AND** markDirty()
+### Requirement: 分层退出
 
-#### Scenario: Ctrl+A 全选当前分组
-- **WHEN** 用户按下 Ctrl+A
-- **THEN** 获取当前视口内分组的所有 item hashes
-- **AND** 调用 useSelectionStore.selectAll(hashes)
-- **AND** syncSelectionVisuals()
-- **AND** markDirty()
+系统 SHALL 依次关闭顶层交互、还原缩放、退出比较或复核，并保护选择。
+
+#### Scenario: 对比中放大后连按两次 Esc
+- **WHEN** 对比中放大后连按两次 Esc
+- **THEN** 第一次恢复全图，第二次返回连拍，均保留选片
+
+#### Scenario: 处理进度可取消时按 Esc
+- **WHEN** 处理进度可取消时按 Esc
+- **THEN** 发出取消请求
+
+### Requirement: 选片工作区快捷键
+
+系统 SHALL 让方向键移动当前帧，C 切换比较，空格选片或定位，I 控制信息，Ctrl 或 Command 加 Z 撤销。
+
+#### Scenario: 焦点位于对话框或输入控件
+- **WHEN** 焦点位于对话框或输入控件
+- **THEN** 底层画布不响应快捷键
+
+#### Scenario: 右图获得焦点时按空格
+- **WHEN** 右图获得焦点时按空格
+- **THEN** 仅切换右图入选状态，选中数量同步

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { ImageLRUCache, getSizeForDisplay, estimateImageBytes } from './useImageLoader';
+import { ImageLoader, ImageLRUCache, getSizeForDisplay, estimateImageBytes } from './useImageLoader';
 
 // ─── Mock ImageBitmap ────────────────────────────────
 
@@ -236,5 +236,24 @@ describe('ImageLRUCache pin/unpin', () => {
     expect(cache.has('a')).toBe(true);
     expect(cache.has('b')).toBe(false);
     expect(cache.has('c')).toBe(true);
+  });
+});
+
+describe('连拍网格和胶片条共享预览', () => {
+  it('同一帧的最后一个可见组件卸载后才能淘汰', () => {
+    const loader = new ImageLoader(2);
+    const cache = loader.getCache();
+    const shared = createMockImage('shared');
+    cache.set('a:thumbnail', shared);
+    loader.pinImage('a');
+    loader.pinImage('a');
+    loader.unpinImage('a');
+    cache.set('b:thumbnail', createMockImage('b'));
+    cache.set('c:thumbnail', createMockImage('c'));
+    expect(shared.close).not.toHaveBeenCalled();
+    loader.unpinImage('a');
+    cache.set('d:thumbnail', createMockImage('d'));
+    expect(shared.close).toHaveBeenCalledOnce();
+    loader.destroy();
   });
 });

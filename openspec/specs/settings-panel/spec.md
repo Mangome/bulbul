@@ -1,6 +1,6 @@
 ## Purpose
 
-提供右侧滑出设置面板，集中管理分组参数、外观设置、版本更新和缓存管理功能。
+从选片工作区的更多菜单打开右侧设置面板，集中调整连拍分组参数、照片信息、检测框和直方图显示偏好，并提供版本更新及缓存管理入口，保留当前目录的选片结果。
 
 ## Requirements
 
@@ -8,7 +8,7 @@
 系统 SHALL 提供右侧滑出设置面板（`SettingsPanel`），宽度 320px，包含若干区域：分组参数、交互、版本更新、缓存管理。面板 SHALL 使用毛玻璃背景和 `motion/react` 滑入动画。
 
 #### Scenario: 打开设置面板
-- **WHEN** 用户点击 TopNavBar 的设置按钮（齿轮图标）
+- **WHEN** 用户点击更多菜单中的设置
 - **THEN** 设置面板 SHALL 从右侧滑入显示，同时显示半透明遮罩
 
 #### Scenario: 关闭设置面板
@@ -60,18 +60,6 @@
 #### Scenario: 直方图开关反映当前状态
 - **WHEN** 设置面板打开且 `showHistogram` 为 `true`
 - **THEN** 直方图开关 SHALL 显示为开启状态
-
-### Requirement: 设置面板交互区域
-设置面板 SHALL 包含交互区域，提供「悬停放大镜」开关（toggle），默认开启。关闭后放大镜 SHALL 仅由长按/拖拽触发（与旧版本行为一致）。
-
-#### Scenario: 切换悬停放大镜开关
-- **WHEN** 用户点击悬停放大镜开关
-- **THEN** `magnifierOnHover` 状态 SHALL 切换并立即生效
-
-#### Scenario: 开关反映当前状态
-- **WHEN** 设置面板打开且 `magnifierOnHover` 为 `true`
-- **THEN** 悬停放大镜开关 SHALL 显示为开启状态
-- **AND** 开关下方 SHALL 显示当前交互说明（悬停查看 / 关闭后需长按）
 
 ### Requirement: 设置面板版本更新区域
 设置面板 SHALL 提供版本更新区域，显示当前应用版本，并提供检查更新入口；当检测到新版本时，该区域 SHALL 显示最新版本号、更新说明和安装动作。
@@ -128,13 +116,18 @@
 - **WHEN** 没有打开的目录或正在处理中
 - **THEN** 「重新处理」按钮 SHALL 显示为禁用状态
 
-### Requirement: TopNavBar 设置按钮
-TopNavBar 右区 SHALL 新增设置按钮（齿轮图标 IconSettings），点击打开设置面板。
+### Requirement: 照片叠加偏好
 
-#### Scenario: 点击设置按钮
-- **WHEN** 用户点击 TopNavBar 的设置按钮
-- **THEN** 设置面板 SHALL 打开
+系统 SHALL 提供照片信息和叠加层控制。
 
-#### Scenario: 设置按钮无禁用状态
-- **WHEN** 应用处于任何处理状态
-- **THEN** 设置按钮 SHALL 始终可点击
+#### Scenario: 读取旧悬停设置
+- **WHEN** 读取旧悬停设置
+- **THEN** 旧值不再触发悬停或长按放大
+
+### Requirement: 更多菜单设置入口
+
+系统 SHALL 在顶部更多操作中提供设置入口。
+
+#### Scenario: 选择设置
+- **WHEN** 选择设置
+- **THEN** 打开设置，菜单关闭

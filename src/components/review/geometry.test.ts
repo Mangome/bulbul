@@ -1,0 +1,96 @@
+import { describe, expect, it } from 'vitest';
+import {
+  candidate,
+  crop,
+  fit,
+  grid,
+  orient,
+  orientedBoxes,
+  position,
+  subject,
+  zoomAt,
+} from './geometry';
+import type { ImageMetadata } from '../../types';
+
+const hashes = Array.from({ length: 12 }, (_, i) => String(i));
+const metadata = (width: number, height: number, orientation = 1) =>
+  ({
+    imageWidth: width,
+    imageHeight: height,
+    orientation,
+    detectionBboxes: [
+      { x1: 0.7, y1: 0.3, x2: 0.9, y2: 0.6, confidence: 0.25 },
+      { x1: 0.1, y1: 0.2, x2: 0.3, y2: 0.4, confidence: 0.93 },
+    ],
+  }) as ImageMetadata;
+
+describe('连拍布局与候选', () => {
+  it('首尾跨屏且固定帧不出现在候选侧', () => {
+    expect(candidate(hashes, '0', '1', -1)).toBe('11');
+    expect(candidate(hashes, '0', '11', 1)).toBe('1');
+    expect(candidate(['x', 'y'], 'y', 'x', 1)).toBe('x');
+    expect(candidate(['x'], 'x', 'x', 1)).toBeUndefined();
+  });
+  it('12 张在窄窗口按行溢出，6 张能完整显示', () => {
+    const group = grid(hashes, new Map(), 1240, 630, false);
+    expect(group.height).toBeGreaterThan(630);
+    expect(group.cols).toBe(3);
+    expect(group.tiles.filter((t) => t.y + t.height <= 630)).toHaveLength(6);
+    expect(group.tiles[11].y + group.tiles[11].height).toBeCloseTo(group.height);
+    expect(grid(hashes.slice(0, 6), new Map(), 1240, 630, false).height).toBeCloseTo(630);
+  });
+  it('混排保持显示宽高比且不溢出', () => {
+    const data = new Map([
+      ['0', metadata(100, 200, 6)],
+      ['1', metadata(300, 200)],
+    ]);
+    const { tiles } = grid(hashes.slice(0, 2), data, 900, 600, true);
+    expect(tiles[0].width / tiles[0].height).toBe(0.5);
+    expect(tiles[1].width / tiles[1].height).toBe(1.5);
+    expect(tiles[1].x + tiles[1].width).toBeLessThanOrEqual(900);
+  });
+});
+
+describe('取景坐标', () => {
+  it.each([
+    [1, 0.2, 0.3],
+    [2, 0.8, 0.3],
+    [3, 0.8, 0.7],
+    [4, 0.2, 0.7],
+    [5, 0.3, 0.2],
+    [6, 0.7, 0.2],
+    [7, 0.7, 0.8],
+    [8, 0.3, 0.8],
+  ])('EXIF %i 的检测框与定位中心一致', (orientation, x, y) => {
+    const meta = metadata(300, 400, orientation);
+    const point = subject(meta);
+    expect(point.x).toBeCloseTo(x);
+    expect(point.y).toBeCloseTo(y);
+    const box = orientedBoxes(meta)[1];
+    expect((box.x1 + box.x2) / 2).toBeCloseTo(point.x);
+    expect((box.y1 + box.y2) / 2).toBeCloseTo(point.y);
+    expect(orient({ x: 0.2, y: 0.3 }, orientation).x).toBeCloseTo(x);
+  });
+  it('按每帧主体位置同步移动，缺失检测回退中央', () => {
+    expect(subject()).toEqual({ x: 0.5, y: 0.5 });
+    const lens = {
+      ...fit,
+      scale: 4,
+      anchors: new Map([
+        ['a', { x: 0.2, y: 0.3 }],
+        ['b', { x: 0.6, y: 0.7 }],
+      ]),
+    };
+    const moved = position(lens, 'a', { x: 0.35, y: 0.4 });
+    expect(crop(moved, 'b').x).toBeCloseTo(0.75);
+    expect(crop(moved, 'b').y).toBeCloseTo(0.8);
+    expect(crop(position(lens, 'b', { x: 2, y: -1 }), 'b')).toEqual({ x: 0.875, y: 0.125 });
+  });
+  it('指针锚点保持且倍率有界', () => {
+    const p = { x: 0.72, y: 0.12 };
+    const zoom = zoomAt(fit, 'x', p, 3);
+    expect(crop(zoom, 'x').x + (p.x - 0.5) / zoom.scale).toBeCloseTo(p.x);
+    expect(zoomAt(zoom, 'x', p, 50).scale).toBe(7);
+    expect(zoomAt(zoom, 'x', p, 0.9)).toBe(fit);
+  });
+});

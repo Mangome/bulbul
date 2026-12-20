@@ -12,11 +12,14 @@ use crate::models::{AppError, ImageMetadata};
 /// 从原始字节数据中解析 Exif 元数据到 ImageMetadata
 pub fn parse_exif(data: &[u8]) -> Result<ImageMetadata, AppError> {
     let cursor = Cursor::new(data);
-    let exif = Reader::new()
-        .read_from_container(&mut std::io::BufReader::new(cursor))
-        .map_err(|e| AppError::ExifError(format!("Exif 读取失败: {}", e)))?;
-
-    Ok(map_exif_to_metadata(&exif))
+    match Reader::new().read_from_container(&mut std::io::BufReader::new(cursor)) {
+        Ok(exif) => Ok(map_exif_to_metadata(&exif)),
+        // EXIF is optional in JPEGs. The decoder still validates the pixels and dimensions.
+        Err(exif::Error::NotFound(_)) if data.starts_with(&[0xff, 0xd8]) => {
+            Ok(ImageMetadata::default())
+        }
+        Err(e) => Err(AppError::ExifError(format!("Exif 读取失败: {}", e))),
+    }
 }
 
 /// 将 kamadak-exif 的 Exif 数据映射到 ImageMetadata
@@ -402,6 +405,17 @@ pub fn compute_focal_length_35mm(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn jpeg_without_exif_is_still_reviewable() {
+        let mut data = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new(&mut data)
+            .encode(&[80, 140, 220], 1, 1, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        let meta = parse_exif(&data).unwrap();
+        assert!(meta.orientation.is_none());
+        assert!(parse_exif(&[0xff, 0xd8, 0x00]).is_err());
+    }
 
     #[test]
     fn test_parse_exif_returns_error_for_empty_data() {

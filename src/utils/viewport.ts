@@ -32,7 +32,7 @@ export interface ViewportDiff {
 /**
  * 二分搜索：在按 Y 排序的数组中找到第一个 y + height >= minY 的元素索引
  */
-function lowerBound(items: LayoutItem[], minY: number): number {
+function lowerBound(items: { y: number; height: number }[], minY: number): number {
   let lo = 0;
   let hi = items.length;
   while (lo < hi) {
@@ -44,6 +44,16 @@ function lowerBound(items: LayoutItem[], minY: number): number {
     }
   }
   return lo;
+}
+
+/** Rows are in vertical order and never overlap. Only visit items near the viewport. */
+export function visibleRows<T extends { y: number; height: number }>(
+  items: T[], minY: number, maxY: number,
+): T[] {
+  const first = lowerBound(items, minY);
+  let end = first;
+  while (end < items.length && items[end].y <= maxY) end++;
+  return items.slice(first, end);
 }
 
 // ─── 综合可见元素查询 ─────────────────────────────────
@@ -80,13 +90,7 @@ export function getVisibleItems(
     const pageBottom = page.offsetY + page.contentHeight;
     if (pageBottom < minY || pageTop > maxY) continue;
 
-    const startIdx = lowerBound(page.sortedItems, minY);
-
-    for (let i = startIdx; i < page.sortedItems.length; i++) {
-      const item = page.sortedItems[i];
-      if (item.y > maxY) break;
-      result.push(item);
-    }
+    for (const item of visibleRows(page.sortedItems, minY, maxY)) result.push(item);
   }
 
   return result;

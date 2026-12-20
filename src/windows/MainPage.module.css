@@ -1,9 +1,3 @@
-/* ════════════════════════════════════════════════════════════════════════════
-   MainPage 组件 - 新布局系统
-   
-   顶部导航栏 (40px) + 画布 + 右侧面板 + 左侧分组列表
-════════════════════════════════════════════════════════════════════════════ */
-
 .container {
   position: relative;
   width: 100vw;
@@ -11,24 +5,6 @@
   overflow: hidden;
   background: var(--color-bg-primary);
 }
-
-/* ────────────────────────────────────────────────────────────────
-   画布区域 - 顶部留 40px 给导航栏
-──────────────────────────────────────────────────────────────── */
-
-.canvasArea {
-  width: 100%;
-  height: 100%;
-  padding-top: 48px;
-  position: relative;
-  overflow: hidden;
-  background: var(--color-bg-primary);
-  box-sizing: border-box;
-}
-
-/* ────────────────────────────────────────────────────────────────
-   占位符 (加载/空状态)
-──────────────────────────────────────────────────────────────── */
 
 .placeholder {
   width: 100%;
@@ -74,4 +50,38 @@
 .placeholderBtn:active {
   transform: scale(0.98);
   transition: transform var(--transition-press);
+}
+
+.failures {
+  margin: auto;
+  width: min(460px, 90vw);
+  padding: 22px;
+  background: var(--color-bg-primary);
+  color: var(--color-text-primary);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-elevated);
+  overflow-wrap: anywhere;
+}
+
+.failures::backdrop {
+  background: rgba(0, 0, 0, 0.42);
+}
+.failures h2 {
+  font-size: var(--font-size-subtitle);
+}
+.failures p,
+.failures ul {
+  margin: 14px 0;
+  font-size: var(--font-size-label);
+}
+.failures ul {
+  padding-left: 20px;
+  max-height: 40vh;
+  overflow: auto;
+}
+.failures footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 18px;
 }

@@ -24,6 +24,7 @@ export function useTauriEvents<T>(
           callbackRef.current(event.payload);
         }
       });
+      if (cancelled) unlisten();
     };
 
     setup();
