@@ -1,0 +1,128 @@
+"""Publish a verified GitHub Release to COS without changing its signed bundles."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sys
+from urllib.request import Request, urlopen
+
+
+def prepare(release, folder, base_url):
+    """Validate every input before the first write. Only the mirror's URLs change."""
+    tag = release["tag_name"]
+    if release["draft"] or release["prerelease"] or not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
+        raise ValueError(f"Expected a published stable release, got {tag}")
+
+    assets = {asset["name"]: asset for asset in release["assets"]}
+
+    def checked(name):
+        asset = assets.get(name)
+        if not asset or not re.fullmatch(r"[\w.-]+", name):
+            raise ValueError(f"Missing or invalid release asset: {name}")
+        path = folder / name
+        if not path.is_file() or not asset["size"] or path.stat().st_size != asset["size"]:
+            raise ValueError(f"Missing or incomplete download: {name}")
+        if asset.get("digest"):
+            with path.open("rb") as file:
+                digest = hashlib.file_digest(file, "sha256").hexdigest()
+            if asset["digest"] != f"sha256:{digest}":
+                raise ValueError(f"GitHub digest mismatch: {name}")
+        return path
+
+    def single(suffix):
+        matches = [name for name in assets if name.endswith(suffix)]
+        if len(matches) != 1:
+            raise ValueError(f"Expected one {suffix} asset, got {matches}")
+        return checked(matches[0])
+
+    manifest = json.loads(checked("latest.json").read_bytes())
+    if manifest["version"].removeprefix("v") != tag[1:]:
+        raise ValueError(f"latest.json does not match {tag}")
+
+    msi, dmg, archive = single(".msi"), single(".dmg"), single(".app.tar.gz")
+    files = [msi, dmg, archive]
+    platforms = manifest["platforms"]
+    unmapped = set(platforms)
+    # tauri-action may emit both the generic and installer-specific platform keys.
+    for target, installer, bundle in [
+        ("windows-x86_64", "msi", msi),
+        ("darwin-aarch64", "app", archive),
+    ]:
+        sig = checked(bundle.name + ".sig")
+        files.append(sig)
+        signature = sig.read_text(encoding="utf-8").strip()
+        keys = {target, f"{target}-{installer}"} & platforms.keys()
+        if not keys or not signature:
+            raise ValueError(f"Missing platform or signature: {target}")
+        unmapped.difference_update(keys)
+        for key in keys:
+            entry = platforms[key]
+            if entry["url"] != assets[bundle.name]["browser_download_url"]:
+                raise ValueError(f"Unexpected updater URL for {key}")
+            if entry["signature"].strip() != signature:
+                raise ValueError(f"Signature mismatch for {key}")
+            entry["url"] = f"{base_url}/releases/{tag}/{bundle.name}"
+
+    if unmapped:
+        raise ValueError(f"Unmapped updater platforms: {unmapped}")
+    aliases = {"bulbul-x64.msi": msi, "bulbul-aarch64.dmg": dmg}
+    return files, aliases, json.dumps(manifest, ensure_ascii=False, indent=2).encode()
+
+
+def check_public(url, size):
+    # Use an unsigned request like the desktop client, without downloading the whole bundle.
+    request = Request(url, headers={"Range": "bytes=0-0"})
+    with urlopen(request, timeout=30) as response:
+        if response.status != 206 or response.headers.get("Content-Range") != f"bytes 0-0/{size}":
+            raise ValueError(f"Invalid public download or size: {url}")
+
+
+def mirror(client, bucket, region, base_url, release, folder):
+    files, aliases, manifest = prepare(release, folder, base_url)
+    prefix = f"releases/{release['tag_name']}"
+    for path in files:
+        key = f"{prefix}/{path.name}"
+        print(f"Uploading {key}", flush=True)
+        with path.open("rb") as body:
+            client.put_object(Bucket=bucket, Key=key, Body=body, EnableMD5=True,
+                              CacheControl="public, max-age=31536000, immutable")
+        check_public(f"{base_url}/{key}", path.stat().st_size)
+
+    # Fixed URLs for manual installs. Updaters always use the versioned files above.
+    for name, path in aliases.items():
+        key = f"releases/latest/{name}"
+        source = {"Bucket": bucket, "Region": region, "Key": f"{prefix}/{path.name}"}
+        client.copy_object(Bucket=bucket, Key=key, CopySource=source,
+                           CopyStatus="Replaced", CacheControl="no-cache",
+                           ContentType="application/octet-stream")
+        check_public(f"{base_url}/{key}", path.stat().st_size)
+
+    # Commit the channel pointer last so failed uploads leave the previous update usable.
+    key = "releases/latest.json"
+    client.put_object(Bucket=bucket, Key=key, Body=manifest, EnableMD5=True,
+                      ContentType="application/json", CacheControl="no-cache")
+    with urlopen(f"{base_url}/{key}", timeout=30) as response:
+        if response.read() != manifest:
+            raise ValueError("Public latest.json differs from the uploaded manifest")
+    print(f"Published {release['tag_name']} at {base_url}/{key}")
+
+
+def main():
+    from qcloud_cos import CosConfig, CosS3Client
+
+    bucket, region = os.environ["COS_BUCKET"], os.environ["COS_REGION"]
+    base_url = os.environ["COS_BASE_URL"].rstrip("/")
+    config_file = Path(__file__).resolve().parents[1] / "src-tauri" / "tauri.conf.json"
+    endpoints = json.loads(config_file.read_bytes())["plugins"]["updater"]["endpoints"]
+    if not base_url.startswith("https://") or endpoints[0] != f"{base_url}/releases/latest.json":
+        raise ValueError("COS_BASE_URL must match the primary Tauri updater endpoint")
+    config = CosConfig(Region=region, SecretId=os.environ["COS_SECRET_ID"],
+                       SecretKey=os.environ["COS_SECRET_KEY"], Scheme="https", Timeout=120)
+    release = json.loads(Path(sys.argv[1]).read_bytes())
+    mirror(CosS3Client(config), bucket, region, base_url, release, Path(sys.argv[2]))
+
+
+if __name__ == "__main__":
+    main()

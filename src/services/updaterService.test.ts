@@ -61,6 +61,7 @@ describe('updaterService', () => {
       available: false,
       currentVersion: '0.7.3',
     });
+    expect(mockCheck).toHaveBeenCalledWith({ timeout: 10_000 });
   });
 
   it('checkForUpdate should return update metadata', async () => {
