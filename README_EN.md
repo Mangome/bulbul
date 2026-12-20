@@ -1,158 +1,128 @@
 <div align="center">
-  <img src="https://static-1317922524.cos.ap-guangzhou.myqcloud.com/static/icon.png" alt="Bulbul Logo" width="128" height="128">
+  <img src="https://github.com/user-attachments/assets/799992f4-42de-41a7-85bd-f9509319dbe6" alt="Bulbul Logo" width="128" height="128">
 </div>
 
 # Bulbul - Rapid RAW Image Culling
 
 [![Tauri](https://img.shields.io/badge/Tauri-2-blue?logo=tauri)](https://tauri.app)
 [![React](https://img.shields.io/badge/React-18-61DAFB?logo=react)](https://react.dev)
-[![Rust](https://img.shields.io/badge/Rust-Latest-CE422B?logo=rust)](https://www.rust-lang.org)
+[![Rust](https://img.shields.io/badge/Rust-stable-CE422B?logo=rust)](https://www.rust-lang.org)
 
-[中文文档](README.md)
+[中文文档](README.md) · [Download Bulbul](https://github.com/Mangome/bulbul/releases)
 
-A fast image culling app designed for bird photographers. Instant preview, rapid selection.
+**Shoot in bursts, cull with ease!**
 
-Shoot in bursts, cull with ease!
+Bulbul is a desktop app for bird photographers. It groups burst shots by capture time and visual similarity. A crown marks the photo with the highest focus score in each group. Hover over a bird’s eye to check the detail, then export your picks from multiple groups in one go.
 
-## Features
+![Bulbul showing burst shots and the group filmstrip](https://github.com/user-attachments/assets/01c337d0-4cf2-4a1e-b64b-c496ade316aa)
 
-### Smart Grouping
+## Download and install
 
-- Automatically groups burst shots by capture time and compositional similarity
-- Adjustable parameters: similarity threshold (50%–100%) and time interval (1–120 seconds)
-- Auto-evaluates focus quality for each image (1–5 stars), helping you quickly find the sharpest shot
+Open [GitHub Releases](https://github.com/Mangome/bulbul/releases) and choose the installer for your platform under **Assets**.
 
-### Magnifier
+- **Windows x64** — Download the `.msi` file and double-click it to run the installer.
+- **macOS (Apple Silicon)** — Open the `_aarch64.dmg` file and drag Bulbul to Applications.
 
-- Press and drag on an image to bring up a local magnifier
-- Check focus details without switching views
-- Releases to dismiss — no interruption to your browsing flow
+Bulbul checks for updates when the main window opens. You can also check, download, and install updates under **Settings → Version updates** (设置 → 版本更新). If the check fails, download the installer from the releases page above.
 
-### Batch Export
+## Cull your first burst
 
-- Click to select multiple images, then press `Ctrl+E` or click the export button
-- Copies original RAW files to the target directory; duplicate filenames are auto-renamed
+1. **Open a folder.** Click **Select folder** (选择文件夹) on the welcome screen or drag a folder onto it. Bulbul scans only that folder and skips subfolders.
+2. **Compare shots.** Scroll through the photos, click a group in the bottom filmstrip, or click the progress bar in the top center to see all groups. You can start browsing as soon as grouping finishes. Bird detection and focus scoring continue locally in the background.
+3. **Select and export.** Click a photo to select it or click again to deselect it. You can select across groups. Click **Export** (导出) and choose a destination. Bulbul copies the original RAW and non-RAW files unchanged. If a name is already in use, Bulbul adds `_1`, `_2`, and so on to the new copy.
 
----
+### Grouping and focus scores
 
-## Usage Guide
+Open **Settings → Grouping** (设置 → 分组参数) to adjust similarity (50%–100%, default 90%) and the time gap (1–120 seconds, default 10 seconds). If two separate actions end up in one group, raise the similarity threshold or shorten the gap. If a single burst splits across groups, try the opposite. Bulbul regroups the photos without rescanning the folder.
 
-### Open a Folder
+- **Focus scores** range from 0 to 100. If a photo contains several birds, Bulbul scores the area around the bird it detected with the highest confidence. Photos with no detected bird have no score.
+- **The crown** marks the photo with the highest score in the group. It may move as more scores come in.
+- **The magnifier** appears on hover by default so you can inspect eyes and feathers. If you turn off **Hover magnifier** under **Settings → Interaction** (设置 → 交互 → 悬停放大镜), press and hold or drag with the left mouse button to magnify. Release to close.
 
-After launching the app, click the **Select Folder** button and choose a directory containing RAW files. The app will automatically scan, group, and display the results.
+### Bird identification and species counts
 
-> Supported RAW formats and non-RAW image formats (subdirectories are not scanned):
->
-> **RAW Formats**
->
-> | Format | Vendor | Verified |
-> | ------ | ------ | -------- |
-> | NEF | Nikon | ✅ |
-> | CR2 | Canon | ✅ |
-> | CR3 | Canon | ✅ |
-> | ARW | Sony | ✅ |
-> | DNG | Adobe | ✅ |
-> | RAF | Fujifilm | ✅ |
-> | ORF | Olympus | ✅ |
-> | RW2 | Panasonic | ✅ |
-> | PEF | Pentax | - |
->
-> **Non-RAW Formats**
->
-> | Format | Notes |
-> | ------ | ----- |
-> | JPG / JPEG | EXIF parsing supported |
-> | PNG | No EXIF support |
-> | TIFF / TIF | EXIF parsing supported |
-> | WebP | Best-effort EXIF parsing |
+- Under **View options** (显示选项), enable **Show bird detection boxes** (显示鸟种检测框). Green indicates species confidence of at least 85%, orange indicates 50% to under 85%, and yellow marks a bird without a species label. Identification confidence and focus score measure different things.
+- Choose the shooting location under **Region** (地区) to reclassify detected birds using local species distributions. If you haven't set a region when analysis first runs, Bulbul uses a reference area in central China.
+- Open **Species statistics** (鸟种统计) to see how many photos feature each species. A species counts once per photo when identification confidence reaches 85%. Photos with detected birds but no species meeting that threshold appear under **Unidentified** (未识别).
 
-### Browsing & Selection
+### Navigation and shortcuts
 
-#### Mouse Controls
+Click the folder path at the top left to copy it. Use **View options** on the right to toggle the photo information overlay, RGB histogram, group highlighting, and dark theme. When the overlay is off, hover to see aperture, shutter speed, ISO, and other available details. Right-click a photo to open the original or show it in your file manager.
 
-| Action | Effect |
-| ------ | ------ |
-| Scroll wheel | Zoom canvas |
-| Click image | Select / deselect |
-| Press & drag on image | Open magnifier |
-| Hover image | Show subtle outline |
+| Action | Shortcut or mouse control |
+| --- | --- |
+| Open or switch folders | `Ctrl+O` |
+| Scroll vertically | Mouse wheel |
+| Previous / next group | `←` / `→`, `A` / `D`, or `W` / `S` |
+| Select or deselect a photo | Click it or hover and press Space |
+| Select the entire current group and keep other picks | `Ctrl+A` |
+| Clear all selections | `Q` or `Esc` |
+| Export selected photos | `Ctrl+E` |
+| Show keyboard shortcuts | `?` |
 
-#### Bottom Filmstrip
+On macOS, use `⌘` in place of `Ctrl`.
 
-The filmstrip at the bottom of the window shows a representative image and count for each group. Click to jump to that group. The filmstrip auto-scrolls when switching groups via keyboard.
+### Cache management
 
-#### Top Navigation Bar
+Bulbul reuses cached previews and analysis results when you reopen a folder. Under **Settings → Cache management** (设置 → 缓存管理), you can check disk usage, reprocess the current folder, or clear the cache. Clearing the cache triggers another pass over the open folder and leaves your originals intact.
 
-| Area | Function |
-| ---- | -------- |
-| Left | Group navigation arrows + current group name |
-| Center | Group progress (e.g. 3/15) + progress bar |
-| Path | Abbreviated directory path; click to copy full path |
-| Right | Detection toggle / Group params / Switch directory / Theme toggle / Export |
+## Supported image formats
 
-### Adjust Grouping Parameters
+Bulbul extracts the embedded JPEG from each RAW file for preview. A file without a readable embedded JPEG may fail to preview even if its extension appears below.
 
-Click the **Group Parameters** button on the right side of the navigation bar to open the adjustment panel:
+### RAW formats
 
-- **Similarity threshold** (50%–100%): Higher values mean only very similar images are grouped together
-- **Time interval** (1–120 seconds): Images taken further apart than this will not be grouped together
+| Format | Vendor | Verified |
+| --- | --- | --- |
+| NEF | Nikon | ✅ |
+| CR2 | Canon | ✅ |
+| CR3 | Canon | ✅ |
+| ARW | Sony | ✅ |
+| DNG | Adobe | ✅ |
+| RAF | Fujifilm | ✅ |
+| ORF | Olympus | ✅ |
+| RW2 | Panasonic | ✅ |
+| PEF | Pentax | Pending |
 
-Changes trigger automatic regrouping — no need to rescan.
+### Non-RAW formats
 
-### Export
+| Format | EXIF support |
+| --- | --- |
+| JPG / JPEG | Supported |
+| PNG | Skipped |
+| TIFF / TIF | Supported |
+| WebP | Best effort |
 
-1. Click to select the images you want to export (cross-group multi-select supported)
-2. Click the **Export** button on the right side of the navigation bar
-3. Choose the target directory
-4. Wait for export to complete
+## Development
 
-Exported files are the original RAW files.
+Use Node.js 22, npm, and [stable Rust](https://rustup.rs) to match the [release workflow](.github/workflows/release.yml). The locked versions of `image` and `ort` require Rust 1.88 or later. Install the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) for your operating system first.
 
----
-
-## Development Guide
-
-### Prerequisites
-
-- Node.js 18+
-- Rust 1.70+ (install via [rustup](https://rustup.rs))
-- Windows: Microsoft Visual C++ Build Tools or Visual Studio
-
-### Common Commands
+Run these commands from the repository root to start the desktop app.
 
 ```bash
-# Install dependencies
-npm install
-
-# Start development environment (Rust + React hot reload)
+npm ci
 npm run tauri dev
-
-# Production build
-npm run tauri build
-
-# Frontend only
-npm run dev          # Dev server
-npm run build        # Production build
-
-# Type checking
-npx tsc --noEmit
-
-# Testing
-npx vitest run                         # All frontend tests
-npx vitest run src/hooks/useImageLoader.test.ts  # Single test
-cd src-tauri && cargo test              # Rust tests
-cd src-tauri && cargo test focus_score  # Specific module test
 ```
 
-### Tech Stack
+Tauri starts Vite automatically. Running `npm run dev` alone starts only the frontend server. Folder selection, image processing, and export require the desktop app.
 
-- **Frontend**: React 18 + TypeScript + Zustand + Canvas 2D
-- **Backend**: Tauri 2 + Rust (multi-format RAW parsing, pHash, grouping, focus scoring)
-- **Bird Detection**: [YOLOv8s](https://github.com/ultralytics/ultralytics) (object detection)
-- **Bird Classification**: [osea_mobile](https://github.com/sun-jiao/osea_mobile) (GPL-3.0)
-- **Build**: Vite 6
-- **Testing**: Vitest (frontend) + cargo test (backend)
+| Task | Command |
+| --- | --- |
+| Check TypeScript types | `npx tsc --noEmit` |
+| Run frontend tests | `npx vitest run` |
+| Run a single frontend test file | `npx vitest run src/hooks/useImageLoader.test.ts` |
+| Check Rust code | `cargo check --manifest-path src-tauri/Cargo.toml` |
+| Run Rust tests | `cargo test --manifest-path src-tauri/Cargo.toml` |
+| Run focus scoring tests | `cargo test --manifest-path src-tauri/Cargo.toml focus_score` |
+| Build the frontend | `npm run build` |
+| Build the desktop executable without packaging | `npm run tauri -- build --no-bundle` |
+| Build the desktop installer | `npm run tauri build` |
 
+## Technology and acknowledgments
+
+- The frontend uses React 18, TypeScript, Zustand, Canvas 2D, and Vite 6.
+- The Tauri 2 and Rust backend uses pHash for visual similarity and the variance of the Laplacian for local sharpness.
+- Bulbul uses [YOLOv8s](https://github.com/ultralytics/ultralytics) for bird detection and a ResNet34 model from [osea_mobile](https://github.com/sun-jiao/osea_mobile) (GPL-3.0) for species identification. The models and species data are in [src-tauri/resources/models](src-tauri/resources/models/).
 
 ## License
 
