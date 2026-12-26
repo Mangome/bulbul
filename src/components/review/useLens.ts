@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import type { ImageMetadata } from '../../types';
-import { clamp, crop, fit, inspect, position, subject, zoomAt } from './geometry';
+import { clamp, crop, eyeLens, fit, inspect, position, subject, zoomAt } from './geometry';
 import type { Lens, Point } from './geometry';
 
 interface Gesture extends Event {
@@ -32,6 +32,7 @@ export function useLens(
   root: RefObject<HTMLElement>,
   hashes: string[],
   metadata: Map<string, ImageMetadata>,
+  eyes: ReadonlyMap<string, Point>,
   disabled: boolean,
 ) {
   const [lens, setLens] = useState(fit);
@@ -82,7 +83,10 @@ export function useLens(
       return update(fit, true);
     }
     if (usePointer && pointer.current) return aim(pointer.current.hash, pointer.current.point);
-    const lens = saved.current ?? inspect(settings.current.hashes, settings.current.metadata, hash);
+    const previous = saved.current;
+    const lens =
+      (previous && hashes.every((h) => previous.anchors.has(h)) ? previous : undefined) ??
+      (eyes.has(hash) ? eyeLens(hashes, metadata, eyes) : inspect(hashes, metadata, hash));
     if (lens.scale <= 1.005) return setAiming(true);
     update(lens, true);
   }
@@ -299,6 +303,20 @@ export function useLens(
     lens,
     transition,
     toggle,
+    alignEyes: () => {
+      if (!eyes.size) return;
+      setAiming(false);
+      saved.current = eyeLens(hashes, metadata, eyes);
+      update(saved.current, true);
+    },
+    // When stepping, only the incoming frame may adopt a newly available point.
+    enterFrame: (hash: string) => {
+      const current = live.current;
+      const eye = current.eyeAligned && eyes.get(hash);
+      if (!eye && !current.independent) return;
+      const anchors = eye ? new Map(current.anchors).set(hash, eye) : current.anchors;
+      update({ ...current, anchors, independent: undefined });
+    },
     changeGroup,
     reset,
     aiming,

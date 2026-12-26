@@ -16,7 +16,7 @@ import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
 
-async function exercise({ folderPath, targetDir, empty, invalid, cancelled, damaged, count }) {
+async function exercise({ folderPath, targetDir, empty, invalid, cancelled, damaged, count, testEyes }) {
   if (!window.__TAURI_INTERNALS__) return;
   const send = (data) => fetch('/__bulbul_qa', { method: 'POST', body: JSON.stringify(data) });
   const check = (condition, message) => {
@@ -64,6 +64,12 @@ async function exercise({ folderPath, targetDir, empty, invalid, cancelled, dama
     if (sessionStorage.getItem('reopen')) {
       check(JSON.stringify(hashes) === sessionStorage.getItem('reopen'), '缓存重开改变照片顺序');
       check(!progress.has('analyzing'), '缓存重开重复分析');
+      if (testEyes) {
+        const { hash, point } = JSON.parse(sessionStorage.eyeCase);
+        const after = await api.invoke('get_bird_eye', { hash });
+        check(JSON.stringify(after) === JSON.stringify(point), '重开后眼点或评分改变');
+        await send({ eyeReopened: after });
+      }
       await send({ done: true, reopened: totalImages });
       return;
     }
@@ -92,6 +98,43 @@ async function exercise({ folderPath, targetDir, empty, invalid, cancelled, dama
     await go(large);
     const viewport = find('[data-viewport]');
     const seq = groups[large].pictureHashes;
+    if (testEyes) {
+      const eye = () => find('[aria-label="对齐鸟眼"]');
+      const key = (key) => window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+      const transform = (hash) => photo(hash)?.querySelector('span')?.style.transform ?? '';
+      await until(() => eye()?.title.includes('12/12'), '连拍眼点', 120000);
+      const hash = seq[0];
+      const point = await api.invoke('get_bird_eye', { hash });
+      check(Math.abs(point.x - 0.44) < 0.05 && Math.abs(point.y - 0.24) < 0.05, '翠鸟眼点偏移');
+      check(Number.isInteger(point.focusScore) && point.focusScore > 0 && point.focusScore <= 100,
+        '眼周评分超出范围');
+      sessionStorage.eyeCase = JSON.stringify({ hash, point });
+      eye().click();
+      await until(() => transform(hash).includes('scale(4)'), '眼点未放大');
+      check(photo(hash).querySelector('[data-best-eye]')?.textContent === '眼周 ' + point.focusScore,
+        '眼周分显示不一致或并列时误标最高');
+      const tx = transform(hash).match(/translate\(([-.0-9]+)%, ([-.0-9]+)%/);
+      check(tx && Math.abs(+tx[1] - (0.5 - 4 * point.x) * 100) < 0.01 &&
+        Math.abs(+tx[2] - (0.5 - 4 * point.y) * 100) < 0.01, '未对准眼点');
+      key('c');
+      await until(() => find('[data-mode="compare"]') && eye(), '进入对比');
+      const pinned = transform(hash);
+      key('ArrowRight');
+      await until(() => find('[data-side="right"] [data-photo]')?.dataset.photo === seq[2], '候选未切换');
+      check(pinned === transform(hash), '左侧参照移动');
+      key('c');
+      await until(() => find('[data-mode="grid"]'), '回到连拍');
+      key('f');
+      await until(() => find('[data-mode="single"]') && eye(), '进入单张');
+      key('e');
+      await until(() => transform(hash).includes('scale(4)'), '单张未对齐');
+      key('Escape');
+      await until(() => transform(hash).includes('scale(1)'), 'Esc 未恢复');
+      key('f');
+      await until(() => find('[data-mode="grid"]'), '退出单张');
+      check(selection.getState().selectedCount === 0, '鸟眼操作改变选片');
+      await send({ eyeGroup: seq.length, point, pinned });
+    }
     photo(seq[0]).click();
     await until(() => selection.getState().selectedCount === 1, '连拍选片');
     const density = [...document.querySelectorAll('nav button')].find(
@@ -220,6 +263,7 @@ try {
     copyFileSync(join(samples, 'bird0.jpg'), join(cancelled, j + '.jpg'));
   const config = JSON.stringify({
     folderPath,
+    testEyes: process.env.BULBUL_TEST_EYES === '1',
     targetDir,
     empty,
     cancelled,

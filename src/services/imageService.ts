@@ -1,6 +1,10 @@
 import { invoke } from '@tauri-apps/api/core';
 import { convertFileSrc } from '@tauri-apps/api/core';
-import type { ImageMetadata } from '../types';
+import type { BirdEye, ImageMetadata } from '../types';
+
+export function getBirdEye(hash: string): Promise<BirdEye | null> {
+  return invoke<BirdEye | null>('get_bird_eye', { hash });
+}
 
 /** 获取图片 URL（通过 hash 获取文件路径后转为 asset:// URL） */
 export async function getImageUrl(

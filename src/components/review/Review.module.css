@@ -179,6 +179,72 @@
   color: var(--accent);
   background: var(--neutral);
 }
+.eyeButton {
+  padding: 0 8px;
+  font-size: 13px;
+  color: var(--accent);
+}
+.eyeButton[aria-disabled='true'] {
+  color: var(--minor);
+  cursor: help;
+}
+.eyeButton[data-eye-state='searching'] svg {
+  animation: eyeWait 1s ease-in-out infinite alternate;
+}
+@keyframes eyeWait {
+  to { opacity: 0.35; }
+}
+.eyeButton:not([aria-disabled='true']):hover {
+  background: var(--neutral);
+}
+.eyeButton[data-eye-state='missing'] svg,
+.eyeButton[data-eye-state='unavailable'] svg {
+  opacity: 0.55;
+}
+.eyeMark {
+  position: absolute;
+  aspect-ratio: 1;
+  box-sizing: border-box;
+  border: 2px solid var(--review-eye-frame);
+  box-shadow: 0 0 0 1px #101822b0, inset 0 0 0 1px #101822b0;
+  transform: translate(-50%, -50%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--fast);
+}
+.pic:is(:hover, :focus-visible) .eyeMark,
+.overviewPic:hover .eyeMark,
+.app:has(.eyeButton:is(:hover, :focus-visible)) .eyeMark {
+  opacity: 1;
+}
+.pic[data-dragging] .eyeMark {
+  visibility: hidden;
+}
+.eyeScore {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  padding: 3px 7px;
+  border-radius: 4px;
+  font-size: 12px;
+  color: #fff;
+  background: #10151bc9;
+  pointer-events: none;
+}
+.eyeScore[data-best-eye='true'] {
+  color: #ffe170;
+  font-weight: 600;
+}
+.details .eyeScore {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .eyeButton[data-eye-state='searching'] svg { animation: none; }
+}
+@media (max-width: 790px) {
+  .eyeButton { padding: 0 5px; }
+  .eyeButton span { display: none; }
+}
 .primary {
   background: var(--primary);
   color: var(--onPrimary);
@@ -769,6 +835,12 @@
   pointer-events: auto;
   text-shadow: inherit;
   padding: 0 10px;
+}
+.single .eyeButton {
+  color: inherit;
+}
+.single .eyeButton[aria-disabled='true'] {
+  opacity: 0.76;
 }
 .single button:hover:enabled {
   background: #ffffff24;

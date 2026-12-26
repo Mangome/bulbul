@@ -38,7 +38,8 @@ Open **Settings → Grouping** (设置 → 分组参数) to adjust similarity (5
 
 - **Focus scores** range from 0 to 100. If a photo contains several birds, Bulbul scores the area around the bird it detected with the highest confidence. Photos with no detected bird have no score.
 - **The target icon** marks the photo with the highest score in the group. It may move as more scores come in.
-- **Synchronized zoom.** Press `Z` or click the magnifier to center each photo on the detected bird or, if none was detected, on the frame center. You can also pinch over a photo. Click or drag the small navigator to adjust your view. Moving the pointer away leaves the crop in place. Two-finger scrolling pans a zoomed group that fits on screen and scrolls through longer groups.
+- **Synchronized zoom.** Point at a detail and press `Z`, or click the magnifier to restore your previous view. The first automatic zoom centers on the eye when available, then the detected bird or the frame center. You can also pinch over a photo. Click or drag the small navigator to adjust your view. Moving the pointer away leaves the crop in place. Two-finger scrolling pans a zoomed group that fits on screen and scrolls through longer groups.
+- **Bird eye alignment (optional).** Run `uv run scripts/prepare_bird_eye.py` from the repository root to [install the local model](docs/bird-eye.md), then restart Bulbul. Hover over a photo to check that the green square is centered on the bird’s eye. Click the eye icon or press `E` for a 4× view and compare local sharpness across similar frames. Enable automatic alignment in View options. Point and press `Z` to inspect another detail. Eye scores leave whole-bird rankings unchanged.
 
 ### Bird identification and species counts
 
@@ -58,6 +59,7 @@ Click the folder name to copy its full path. Use More (更多操作) to switch t
 | Move focus or switch the right shot | Arrow keys |
 | Toggle the current pick or right shot | Space |
 | Compare / zoom / photo information | `C` / `Z` / `I` |
+| Align bird eyes when available | `E` |
 | View one photo / return to the burst | `F` |
 | Select the entire current group and keep other picks | `Ctrl+A` |
 | Undo selection | `Ctrl+Z` |

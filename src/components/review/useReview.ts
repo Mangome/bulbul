@@ -5,6 +5,7 @@ import { useCanvasStore } from '../../stores/useCanvasStore';
 import { useSelectionStore } from '../../stores/useSelectionStore';
 import { candidate, clamp, grid, ratio } from './geometry';
 import { useLens } from './useLens';
+import { useAutoEyeAlignment, useBirdEyes } from './useBirdEyes';
 
 export type Mode = 'grid' | 'compare' | 'review' | 'single';
 
@@ -22,6 +23,7 @@ export function useReview(
   groups: GroupData[],
   metadata: Map<string, ImageMetadata>,
   disabled: boolean,
+  revision: number,
 ) {
   const root = useRef<HTMLDivElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
@@ -80,7 +82,25 @@ export function useReview(
     [mode, picked, compare, active, other, hashes],
   );
   const focus = mode === 'review' ? review : compare ? other : active;
-  const zoom = useLens(root, hashes, metadata, disabled || mode === 'review');
+  const { points: eyes, pending, unavailable, best: bestEye } = useBirdEyes(
+    hashes, metadata, active, focus, revision, mode !== 'review',
+  );
+  const zoom = useLens(root, hashes, metadata, eyes, disabled || mode === 'review');
+  const eyeCount = frames.filter((hash) => eyes.has(hash)).length;
+  const searching = frames.some((hash) => pending.has(hash));
+  const eyeState = eyeCount ? 'ready' : unavailable ? 'unavailable' : searching ? 'searching' : 'missing';
+  const eyeTitle = {
+    ready: `对齐鸟眼 (E) · 已定位 ${eyeCount}/${frames.length} 张${searching ? '，其余识别中' : ''}`,
+    unavailable: '鸟眼模型不可用，请安装模型后重启，可按 Z 手动放大',
+    searching: '正在识别鸟眼，可继续浏览',
+    missing: '未识别到可靠鸟眼，仅支持单鸟照片，可按 Z 手动放大',
+  }[eyeState];
+  const cancelAuto = useAutoEyeAlignment(
+    hashes, revision, options.autoAlignEyes, disabled,
+    mode === 'review' || zoom.aiming || zoom.lens.scale > 1,
+    eyeCount > 0 && !searching,
+    zoom.alignEyes,
+  );
   const allowSplit =
     mode === 'grid' &&
     frames.length === 3 &&
@@ -241,13 +261,14 @@ export function useReview(
   function go(index: number) {
     if (compare) {
       if (candidates.includes(hashes[index])) {
-        zoom.unlink();
+        zoom.enterFrame(hashes[index]);
         zoom.forgetPointer();
         setRight(hashes[index]);
       }
     } else if (groups[index] && index !== groupIndex) {
       setCurrent(groups[index].pictureHashes[0]);
-      zoom.changeGroup(groups[index].pictureHashes);
+      if (options.autoAlignEyes) zoom.reset();
+      else zoom.changeGroup(groups[index].pictureHashes);
     }
   }
 
@@ -255,12 +276,11 @@ export function useReview(
     if (!focus) return;
     zoom.forgetPointer();
     if (compare) {
-      zoom.unlink();
-      setRight(
-        candidates[
-          (candidates.indexOf(focus) + Math.sign(direction) + candidates.length) % candidates.length
-        ],
-      );
+      const next = candidates[
+        (candidates.indexOf(focus) + Math.sign(direction) + candidates.length) % candidates.length
+      ];
+      zoom.enterFrame(next);
+      setRight(next);
     } else {
       const sequence = mode === 'single' ? hashes : frames;
       const hash = sequence[clamp(sequence.indexOf(focus) + direction, 0, sequence.length - 1)];
@@ -269,7 +289,10 @@ export function useReview(
         setReviewHash(
           hash === removed ? (sequence[sequence.indexOf(hash) - Math.sign(direction)] ?? '') : hash,
         );
-      } else setCurrent(hash);
+      } else {
+        if (mode === 'single' && hash !== focus) zoom.enterFrame(hash);
+        setCurrent(hash);
+      }
     }
   }
 
@@ -299,6 +322,12 @@ export function useReview(
     compare,
     focus,
     zoom,
+    eyes,
+    bestEye,
+    eyeState,
+    eyeCount,
+    eyeTitle,
+    cancelAuto,
     setScroll,
     switchMode,
     back,

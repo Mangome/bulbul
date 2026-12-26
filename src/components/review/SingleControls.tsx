@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Icon } from './Icon';
+import { EyeButton } from './EyeButton';
 import type { Review } from './useReview';
 import s from './Review.module.css';
 
@@ -40,6 +41,7 @@ export function SingleControls({ view, groupCount }: { view: Review; groupCount:
               : '返回连拍'}
         </button>
         <div>
+          <EyeButton view={view} />
           <button
             aria-label="定位放大"
             title="定位放大"

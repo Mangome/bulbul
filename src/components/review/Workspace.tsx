@@ -52,7 +52,7 @@ export function Workspace(props: WorkspaceProps) {
   const trigger = useRef<HTMLElement | null>(null);
   const theme = useThemeStore();
   const toast = useToastStore((state) => state.addToast);
-  const v = useReview(groups, metadata, props.disabled || !!menu || !!context);
+  const v = useReview(groups, metadata, props.disabled || !!menu || !!context, props.revision);
   const { selection, mode, zoom, options, hashes } = v;
   const reviewing = mode === 'review';
   const single = mode === 'single';
@@ -161,6 +161,7 @@ export function Workspace(props: WorkspaceProps) {
         if (key === 'z' && !e.shiftKey) action = selection.undo;
         if (key === 'a' && mode === 'grid') action = () => selection.selectAllInGroup(hashes);
       } else if (key === 'escape') {
+        v.cancelAuto();
         if (zoom.aiming) action = () => zoom.setAiming(false);
         else if (zoomed) action = () => zoom.toggle(v.active);
         else if (mode !== 'grid') action = v.back;
@@ -168,6 +169,7 @@ export function Workspace(props: WorkspaceProps) {
       else if (key === '?' || key === 'h') action = onHelp;
       else if (key === 'f') action = single ? v.back : () => v.switchMode('single');
       else if (key === 'i') action = options.toggleImageInfo;
+      else if (key === 'e' && v.eyeCount) action = zoom.alignEyes;
       else if (key === 'c' && v.canCompare)
         action = v.compare ? v.back : () => v.switchMode('compare');
       else if (key === 'z' && (!reviewing || v.focus))
@@ -438,6 +440,14 @@ export function Workspace(props: WorkspaceProps) {
                 </button>
                 <button aria-pressed={options.showHistogram} onClick={options.toggleHistogram}>
                   直方图
+                </button>
+                <button
+                  aria-label="自动对齐鸟眼"
+                  aria-pressed={options.autoAlignEyes}
+                  title="进入新组时，自动放大到已识别的鸟眼"
+                  onClick={() => options.setAutoAlignEyes(!options.autoAlignEyes)}
+                >
+                  自动对齐鸟眼
                 </button>
                 {info && (
                   <dl className={s.exif}>

@@ -17,6 +17,7 @@ function collectSettings(): PersistedSettings {
     showImageInfo: useCanvasStore.getState().showImageInfo,
     showHistogram: useCanvasStore.getState().showHistogram,
     magnifierOnHover: useCanvasStore.getState().magnifierOnHover,
+    autoAlignEyes: useCanvasStore.getState().autoAlignEyes,
     similarityThreshold: useGroupingStore.getState().similarityThreshold,
     timeGapSeconds: useGroupingStore.getState().timeGapSeconds,
     region: useGeoStore.getState().selectedRegion,
@@ -67,6 +68,7 @@ export async function initSettings(): Promise<void> {
       useCanvasStore.getState().toggleMagnifierOnHover();
     }
     useGroupingStore.getState().setSimilarityThreshold(saved.similarityThreshold);
+    useCanvasStore.getState().setAutoAlignEyes(saved.autoAlignEyes);
     useGroupingStore.getState().setTimeGapSeconds(saved.timeGapSeconds);
     if (saved.region) {
       useGeoStore.getState().setRegion(saved.region);
@@ -94,7 +96,8 @@ export async function initSettings(): Promise<void> {
         if (state.showDetectionOverlay !== prev.showDetectionOverlay
           || state.showImageInfo !== prev.showImageInfo
           || state.showHistogram !== prev.showHistogram
-          || state.magnifierOnHover !== prev.magnifierOnHover) {
+          || state.magnifierOnHover !== prev.magnifierOnHover
+          || state.autoAlignEyes !== prev.autoAlignEyes) {
           scheduleSave();
         }
       },

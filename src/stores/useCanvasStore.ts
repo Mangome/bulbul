@@ -15,6 +15,7 @@ interface CanvasStoreState {
   showHistogram: boolean;
   /** 鼠标悬停图片即显示放大镜（关闭后需长按/拖拽触发） */
   magnifierOnHover: boolean;
+  autoAlignEyes: boolean;
 
   /** 是否启用分组高亮（非当前组压暗） */
   groupHighlightEnabled: boolean;
@@ -33,6 +34,7 @@ interface CanvasStoreState {
   toggleImageInfo: () => void;
   toggleHistogram: () => void;
   toggleMagnifierOnHover: () => void;
+  setAutoAlignEyes: (enabled: boolean) => void;
 
   toggleGroupHighlight: () => void;
 
@@ -54,6 +56,7 @@ export const useCanvasStore = create<CanvasStoreState>((set, get) => ({
   showImageInfo: false,
   showHistogram: false,
   magnifierOnHover: true,
+  autoAlignEyes: false,
   groupHighlightEnabled: true,
 
   setViewport: (x, y) =>
@@ -73,6 +76,7 @@ export const useCanvasStore = create<CanvasStoreState>((set, get) => ({
 
   toggleMagnifierOnHover: () =>
     set((state) => ({ magnifierOnHover: !state.magnifierOnHover })),
+  setAutoAlignEyes: (autoAlignEyes) => set({ autoAlignEyes }),
 
   toggleGroupHighlight: () =>
     set((state) => ({ groupHighlightEnabled: !state.groupHighlightEnabled })),

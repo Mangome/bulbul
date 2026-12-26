@@ -5,6 +5,7 @@ import type { Review } from './useReview';
 import { crop, ratio } from './geometry';
 import { relative } from './useLens';
 import { Icon } from './Icon';
+import { EyeButton } from './EyeButton';
 import { Preview } from './Preview';
 import s from './Review.module.css';
 
@@ -203,6 +204,7 @@ export function Filmstrip({
             />
           </button>
         )}
+        <EyeButton view={v} />
         <button
           className={s.sq}
           aria-label="定位放大"

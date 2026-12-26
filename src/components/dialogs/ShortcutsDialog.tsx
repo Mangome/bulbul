@@ -23,6 +23,7 @@ const SHORTCUTS: { keys: string; action: string }[] = [
   { keys: 'C', action: '切换双图对比' },
   { keys: 'F', action: '单张查看 / 返回' },
   { keys: 'Z / 捏合', action: '指向细节放大' },
+  { keys: 'E', action: '对齐鸟眼（已定位时）' },
   { keys: 'I', action: '照片信息' },
   { keys: 'Ctrl+A', action: '全选本组' },
   { keys: 'Ctrl+Z', action: '撤销选片' },
@@ -66,6 +67,7 @@ export function ShortcutsDialog({ open, onClose, mode }: ShortcutsDialogProps) {
       SHORTCUTS.filter(
         (s) =>
           !current.some(([key]) => key === s.keys) &&
+          !(mode === 'review' && s.keys === 'E') &&
           !((mode === 'compare' || mode === 'review') && ['A D / W S', 'Ctrl+A'].includes(s.keys)),
       ),
     );

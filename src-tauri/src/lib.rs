@@ -86,6 +86,7 @@ pub fn run() {
             commands::process_commands::regroup,
             commands::process_commands::reclassify,
             commands::image_commands::get_image_url,
+            commands::image_commands::get_bird_eye,
             commands::image_commands::get_metadata,
             commands::image_commands::get_batch_metadata,
             commands::image_commands::open_original,

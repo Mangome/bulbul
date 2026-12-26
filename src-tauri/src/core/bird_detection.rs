@@ -189,8 +189,8 @@ fn letterbox_resize(img: &image::DynamicImage) -> LetterboxInfo {
 
 /// 将 RGB 画布转换为 NCHW f32 张量，归一化到 [0, 1]
 ///
-/// 返回 (shape, flat_data) 格式，shape = [1, 3, 640, 640]
-fn canvas_to_input(canvas: &image::ImageBuffer<image::Rgb<u8>, Vec<u8>>) -> (Vec<i64>, Vec<f32>) {
+/// 返回 (shape, flat_data) 格式，shape = [1, 3, height, width]
+pub(super) fn canvas_to_input(canvas: &image::RgbImage) -> (Vec<i64>, Vec<f32>) {
     let (w, h) = (canvas.width() as usize, canvas.height() as usize);
     let mut data = vec![0.0f32; 3 * h * w];
 

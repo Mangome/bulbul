@@ -4,6 +4,7 @@ import {
   inspect,
   bestFocus,
   crop,
+  eyeFrameSize,
   fit,
   grid,
   orient,
@@ -25,6 +26,30 @@ const metadata = (width: number, height: number, orientation = 1) =>
       { x1: 0.1, y1: 0.2, x2: 0.3, y2: 0.4, confidence: 0.93 },
     ],
   }) as ImageMetadata;
+
+describe('鸟眼绿框尺寸', () => {
+  it('眼径越大框越大，放大和窗口拉伸按实际显示的长边计算', () => {
+    expect(eyeFrameSize(0.01, 800, 600)).toBe(18);
+    expect(eyeFrameSize(0.02, 800, 600)).toBe(28);
+    expect(eyeFrameSize(0.01, 800, 600, 4)).toBe(48);
+    expect(eyeFrameSize(0.01, 600, 800, 4)).toBe(48);
+    expect(eyeFrameSize(0.01, 1600, 1200, 2)).toBe(48);
+  });
+
+  it('小目标保留可见下限，极端放大或小窗口限制上限', () => {
+    expect(eyeFrameSize(0.001, 240, 160)).toBe(14);
+    expect(eyeFrameSize(0.001, 240, 160, 2)).toBe(16);
+    expect(eyeFrameSize(0.001, 240, 160, 4)).toBe(20);
+    expect(eyeFrameSize(0.001, 240, 160, 7)).toBe(20);
+    expect(eyeFrameSize(0.05, 1600, 1200, 7)).toBe(160);
+    expect(eyeFrameSize(0.05, 300, 160, 7)).toBe(72);
+  });
+
+  it('兼容旧版数据和无效眼径', () => {
+    for (const ratio of [undefined, 0, -1, 1.2, NaN, Infinity])
+      expect(eyeFrameSize(ratio, 800, 600)).toBe(20);
+  });
+});
 
 describe('连拍布局与候选', () => {
   it('首尾跨屏且固定帧不出现在候选侧', () => {

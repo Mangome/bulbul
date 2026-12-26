@@ -1,5 +1,6 @@
 pub mod bird_classification;
 pub mod bird_detection;
+pub mod bird_eye;
 pub mod focus_score;
 pub mod geo_filter;
 pub mod grouping;

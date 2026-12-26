@@ -5,7 +5,7 @@ import type { ImageLoader } from '../../hooks/useImageLoader';
 import { DURATION, EASE } from '../../utils/motionTokens';
 import type { ImageMetadata } from '../../types';
 import { visibleRows } from '../../utils/viewport';
-import { bestFocus, crop, type Tile } from './geometry';
+import { bestFocus, crop, eyeFrameSize, type Tile } from './geometry';
 import { relative } from './useLens';
 import { Preview, Histogram } from './Preview';
 import { Icon } from './Icon';
@@ -46,6 +46,8 @@ function Frame({
   const fixed = v.compare && hash === v.active;
   const p = crop(lens, hash);
   const z = lens.scale;
+  const eye = v.eyes.get(hash);
+  const eyeScore = eye?.focusScore != null ? '眼周 ' + eye.focusScore : '';
   const transform =
     'translate(' + (0.5 - p.x * z) * 100 + '%, ' + (0.5 - p.y * z) * 100 + '%) scale(' + z + ')';
   const quality =
@@ -62,6 +64,7 @@ function Frame({
   const ordinal = String(v.hashes.indexOf(hash) + 1).padStart(2, '0');
   const label = (aiming ? '定位放大 ' : selected ? '取消入选 ' : '入选 ') + name;
   const info = [
+    eyeScore,
     score(meta),
     meta?.focalLength && meta.focalLength + 'mm',
     meta?.fNumber && 'ƒ/' + meta.fNumber,
@@ -105,6 +108,7 @@ function Frame({
                 {!fixed && ' / ' + v.hashes.length}
               </strong>
               <span title={name}>{name}</span>
+              {eyeScore && <span title="眼周局部清晰度，仅供相似照片间比较">{eyeScore}</span>}
               <span>{score(meta)}</span>
               {!failed && <span>{source}</span>}
             </div>
@@ -127,6 +131,10 @@ function Frame({
                 orientation={meta?.orientation}
                 quality="thumbnail"
               />
+              {eye && <b className={s.eyeMark} aria-hidden style={{
+                width: eyeFrameSize(eye.diameterRatio, width, height),
+                left: eye.x * 100 + '%', top: eye.y * 100 + '%',
+              }} />}
               <i
                 style={{
                   width: 100 / z + '%',
@@ -165,6 +173,16 @@ function Frame({
                 overlay={v.options.showDetectionOverlay ? meta : undefined}
               />
             </span>
+            {eye && <b className={s.eyeMark} aria-hidden style={{
+              width: eyeFrameSize(eye.diameterRatio, width, height, z),
+              left: (0.5 + (eye.x - p.x) * z) * 100 + '%',
+              top: (0.5 + (eye.y - p.y) * z) * 100 + '%',
+            }} />}
+            {v.mode === 'grid' && lens.eyeAligned && eyeScore && (
+              <span className={s.eyeScore} data-best-eye={v.bestEye === hash}>
+                {eyeScore}{v.bestEye === hash && ' · 最高'}
+              </span>
+            )}
           </button>
           {v.mode === 'grid' && v.canCompare && (
             <button
@@ -207,7 +225,7 @@ function Frame({
           ) : (
             single && (
               <span className={s.resolution}>
-                {source} · {score(meta)}
+                {source} · {eyeScore && eyeScore + ' · '}{score(meta)}
               </span>
             )
           )}

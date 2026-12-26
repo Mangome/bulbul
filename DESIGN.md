@@ -18,6 +18,7 @@ colors:
   review-tools-dark: "#25292E"
   review-mark: "#1668BB"
   review-mark-dark: "#61ADFF"
+  review-eye-frame: "#00FF40"
   review-cursor: "#223449"
   review-cursor-dark: "#F6F9FF"
   review-preview: "#101215"
@@ -207,7 +208,7 @@ The palette is organized around a single blue family that shifts character betwe
 
 **The One Family Rule.** The entire chromatic identity is carried by one blue family. No secondary accent, no complementary color, no decorative palette. Semantic colors appear only in their functional roles (success, warning, danger); they are never used decoratively. The blue family is the only color that can appear on an otherwise neutral surface without being tied to a specific semantic function.
 
-**Review surfaces.** Use the CSS variables in `variables.css`. The stage uses `--review-stage` (#e3e6ea or #151719), and navigation uses `--review-tools` (#f8f9fb or #25292e). Use `--review-mark` for picks and `--review-cursor` for the active frame. Single view uses a neutral dark surround.
+**Review surfaces.** Use the CSS variables in `variables.css`. The stage uses `--review-stage` (#e3e6ea or #151719), and navigation uses `--review-tools` (#f8f9fb or #25292e). Use `--review-mark` for picks and `--review-cursor` for the active frame. Mark detected eyes with a hollow green square centered on the eye. Use `--review-eye-frame` in both themes. Scale the square with the estimated eye diameter in each view, keeping the stroke 2 px wide and the square at least 14 px across. Single view uses a neutral dark surround.
 
 ## 3. Typography
 

@@ -38,6 +38,7 @@ export const reviewFixture = ({ sample, sizes = [12, 1, 4] }) => {
   window.qa = {
     exports: [],
     pickers: 0,
+    eyeCalls: [],
     confirms: [],
     opened: [],
     emit: (event, payload) => {
@@ -98,7 +99,21 @@ export const reviewFixture = ({ sample, sizes = [12, 1, 4] }) => {
           }
           return { groups: fixtures, totalImages: Object.keys(meta).length };
         case 'get_batch_metadata':
+          if (args.hashes?.[0] === 'large-0') {
+            return Object.fromEntries(args.hashes.map((hash) => [hash, meta['0-0']]));
+          }
           return meta;
+        case 'get_bird_eye':
+          window.qa.eyeCalls.push(args.hash);
+          if (args.hash.startsWith('large-')) {
+            await new Promise((resolve) => setTimeout(resolve, 45));
+            return { x: 0.45, y: 0.25, confidence: 0.999 };
+          }
+          if (sessionStorage.waitEye) await new Promise((resolve) => { window.qa.resume = resolve; });
+          if (sessionStorage.noEyeModel) throw Error('未安装鸟眼模型');
+          if (args.hash === '0-0') return { x: 0.45, y: 0.25, confidence: 0.999, focusScore: 61, diameterRatio: 0.013 };
+          if (args.hash === '0-1') return { x: 0.5, y: 0.25, confidence: 0.999, focusScore: 78, diameterRatio: 0.025 };
+          return null;
         case 'get_image_url':
           if (args.size === 'original' && args.hash === window.qa.low) throw Error('离线');
           return sample

@@ -6,6 +6,17 @@ export const clamp = (v: number, min: number, max: number) => Math.max(min, Math
 export const ratio = (meta?: ImageMetadata) =>
   meta?.imageWidth && meta.imageHeight ? meta.imageWidth / meta.imageHeight : 1.5;
 
+// Keep the outline clear of the eye, with room for the stroke at low zoom.
+// Both the preview and the tile have the same long side after EXIF rotation.
+export function eyeFrameSize(diameterRatio: number | undefined, width: number, height: number, zoom = 1) {
+  if (!diameterRatio || !(diameterRatio > 0 && diameterRatio <= 1)) return 20;
+  const diameter = diameterRatio * Math.max(width, height) * zoom;
+  // A few pixels of localization error become visible on distant birds at 4×.
+  const minimum = 14 + 2 * clamp(zoom - 1, 0, 3);
+  const limit = Math.max(minimum, Math.min(160, Math.min(width, height) * 0.45));
+  return Math.round(clamp(diameter * 1.25 + 8, minimum, limit));
+}
+
 // Detection runs on unrotated previews. Layout dimensions already include EXIF orientation.
 export function orient({ x, y }: Point, orientation?: number | null): Point {
   switch (orientation) {
@@ -110,8 +121,20 @@ export interface Lens {
   scale: number;
   offset: Point;
   anchors: Map<string, Point>;
+  eyeAligned?: boolean;
   independent?: { hash: string; point: Point };
 }
+
+// Take a snapshot. A late result must never move a photo under inspection.
+export function eyeLens(
+  hashes: string[],
+  data: Map<string, ImageMetadata>,
+  eyes: ReadonlyMap<string, Point>,
+): Lens {
+  const anchors = new Map(hashes.map((hash) => [hash, eyes.get(hash) ?? subject(data.get(hash))]));
+  return { ...fit, anchors, scale: 4, eyeAligned: true };
+}
+
 export const fit: Lens = { scale: 1, offset: { x: 0, y: 0 }, anchors: new Map() };
 export const anchor = (lens: Lens, hash: string) => lens.anchors.get(hash) ?? center;
 export function crop(lens: Lens, hash: string) {

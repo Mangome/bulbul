@@ -3,6 +3,17 @@
 // 与 Rust 数据模型对齐，字段名使用 camelCase
 // ============================================================
 
+/** 中图未旋转时的归一化鸟眼坐标，置信度不代表合焦程度。 */
+export interface BirdEye {
+  x: number;
+  y: number;
+  confidence: number;
+  /** 估算眼径占中图长边的比例，旋转后不变。 */
+  diameterRatio?: number;
+  /** 眼周局部清晰度，独立于整鸟合焦。中图细节不足时为空。 */
+  focusScore: number | null;
+}
+
 /** 检测框坐标和置信度 */
 export interface DetectionBox {
   x1: number;

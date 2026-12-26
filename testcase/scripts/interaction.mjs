@@ -9,7 +9,7 @@ const server = await createServer({
   server: { host: '127.0.0.1', port: 0, strictPort: true, hmr: false },
 });
 let browser;
-const output = 'temp/qa';
+const output = process.env.BULBUL_QA_OUTPUT || 'temp/qa';
 mkdirSync(output, { recursive: true });
 try {
   await server.listen();
@@ -32,7 +32,7 @@ try {
   };
   // Render the actual React entry. Only the native boundary is substituted.
   await page.addInitScript(reviewFixture, {
-    sample: existsSync(output + '/bird0.jpg') && existsSync(output + '/bird1.jpg'),
+    sample: existsSync('temp/qa/bird0.jpg') && existsSync('temp/qa/bird1.jpg'),
   });
   await page.goto('http://127.0.0.1:' + server.httpServer.address().port);
   await photo('0-0').waitFor();
@@ -61,6 +61,67 @@ try {
     .locator('[data-viewport]')
     .evaluate((el) => [el.scrollHeight, el.clientHeight]);
   assert.equal(available[0], available[1]);
+  await page.locator('button[aria-label="对齐鸟眼"][title*="2/12"]').waitFor();
+  const eye = button('对齐鸟眼');
+  const mark = photo('0-0').locator('b');
+  await eye.hover();
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-photo="0-0"] b')).opacity === '1');
+  assert.deepEqual(await mark.evaluate((el) => [el.style.left, el.style.top]), ['45%', '25%']);
+  const eyeFrameStyle = () => mark.evaluate((el) => {
+    const s = getComputedStyle(el);
+    return [s.borderTopColor, s.borderRadius, s.width === s.height, s.backgroundColor, s.pointerEvents];
+  });
+  const frameStyle = await eyeFrameStyle();
+  assert.deepEqual(frameStyle, ['rgb(0, 255, 64)', '0px', true, 'rgba(0, 0, 0, 0)', 'none']);
+  const eyeWidth = (hash) => photo(hash).locator('b').evaluate((el) => el.offsetWidth);
+  const initialWidth = await eyeWidth('0-0');
+  assert.ok(initialWidth >= 14 && (await eyeWidth('0-1')) > initialWidth);
+  await photo('0-1').hover();
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-photo="0-0"] b')).opacity === '0');
+  assert.equal(await photo('0-1').locator('b').evaluate((el) => getComputedStyle(el).opacity), '1');
+  await key('e');
+  await finder.waitFor();
+  const transform = (h) => photo(h).locator('span').first().evaluate((el) => el.style.transform);
+  assert.equal(await transform('0-0'), 'translate(-130%, -50%) scale(4)');
+  assert.equal(await transform('0-1'), 'translate(-150%, -50%) scale(4)');
+  await photo('0-1').locator('[data-best-eye=true]').waitFor();
+  assert.equal(await photo('0-1').locator('[data-best-eye=true]').innerText(), '眼周 78 · 最高');
+  assert.equal(await photo('0-0').locator('[data-best-eye=false]').innerText(), '眼周 61');
+  await shot('eyes');
+  assert.equal(await page.locator('[aria-label="组内合焦最高"]').count(), 1);
+  assert.deepEqual(await mark.evaluate((el) => [el.style.left, el.style.top]), ['50%', '50%']);
+  assert.deepEqual(await eyeFrameStyle(), frameStyle);
+  assert.ok((await eyeWidth('0-0')) > initialWidth);
+  assert.ok((await eyeWidth('0-1')) > (await eyeWidth('0-0')));
+  await count(0);
+  await key('Escape');
+  await finder.waitFor({ state: 'detached' });
+  assert.equal(await eyeWidth('0-0'), initialWidth);
+  await page.locator('nav [aria-label^="第 2 组"]').click();
+  await page.locator('[data-eye-state=missing]').waitFor();
+  assert.equal(await eye.getAttribute('aria-disabled'), 'true');
+  // Verify a physical pointer press is inert even when the button can receive focus.
+  const rect = await eye.boundingBox();
+  await page.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2);
+  await key('e');
+  assert.equal(await finder.count(), 0);
+  await button('查看选项').click();
+  await button('自动对齐鸟眼').click();
+  await key('Escape');
+  await page.waitForFunction(() => JSON.parse(sessionStorage.settings).autoAlignEyes === true);
+  await page.locator('nav [aria-label^="第 1 组"]').click();
+  await finder.waitFor();
+  assert.equal(await transform('0-0'), 'translate(-130%, -50%) scale(4)');
+  await key('Escape');
+  await page.reload();
+  await finder.waitFor();
+  await button('查看选项').click();
+  assert.equal(await button('自动对齐鸟眼').getAttribute('aria-pressed'), 'true');
+  await button('自动对齐鸟眼').click();
+  await key('Escape');
+  await page.waitForFunction(() => JSON.parse(sessionStorage.settings).autoAlignEyes === false);
+  await key('Escape');
+  await finder.waitFor({ state: 'detached' });
   await page.locator('nav [aria-label^="第 2 组"]').click();
   await key('Space');
   await count(1);
@@ -427,10 +488,12 @@ try {
   await key('Control+z');
   await count(0);
   await photo('large-0').waitFor();
+  const largeStart = Date.now();
   await page.locator('[data-viewport]').evaluate((el) => {
     el.scrollTop = el.scrollHeight;
   });
   await photo('large-999').waitFor();
+  const largeEnd = Date.now();
   assert.ok((await page.locator('[data-photo]').count()) < 25);
   await key('c');
   await key('ArrowLeft');
@@ -438,9 +501,39 @@ try {
   assert.ok((await page.locator('nav [aria-current]').count()) < 25);
   assert.equal(await current('left'), 'large-0');
   assert.equal(await current('right'), 'large-999');
+  await page.waitForFunction(() => window.qa.eyeCalls.includes('large-999'));
+  console.log('千帧滚到底部耗时 ms', largeEnd - largeStart, '换到末帧时已发眼点请求',
+    await page.evaluate(() => window.qa.eyeCalls.filter((h) => h.startsWith('large-')).length));
+  assert.ok(await page.evaluate(() => window.qa.eyeCalls.filter((h) => h.startsWith('large-')).length < 50));
   await key('ArrowRight');
   await page.locator('nav [aria-current=true][aria-label="large-1"]').waitFor();
   await count(0);
+  await page.evaluate(() => {
+    sessionStorage.settings = JSON.stringify({ lastFolder: '/qa/晨间观鸟', autoAlignEyes: true });
+    sessionStorage.waitEye = '1';
+  });
+  await page.reload();
+  await page.locator('[data-eye-state=searching]').waitFor();
+  await page.waitForFunction(() => window.qa.resume !== undefined);
+  await key('Escape');
+  await page.evaluate(() => {
+    sessionStorage.removeItem('waitEye');
+    window.qa.resume();
+  });
+  await page.locator('[data-eye-state=ready][title$="2/12 张"]').waitFor();
+  assert.equal(await finder.count(), 0);
+  await eye.click();
+  await finder.waitFor();
+  await page.evaluate(() => { sessionStorage.noEyeModel = '1'; });
+  await page.reload();
+  await page.locator('[data-eye-state=unavailable]').waitFor();
+  assert.equal(await finder.count(), 0);
+  assert.equal(await page.evaluate(() => window.qa.eyeCalls.length), 1);
+  await button('定位放大').click();
+  await photo('0-0').click();
+  await finder.waitFor();
+  await count(0);
+  await page.evaluate(() => { sessionStorage.removeItem('noEyeModel'); });
   for (const [folder, message] of [
     ['离线', '无法读取照片'],
     ['空白', '当前目录没有可用照片'],

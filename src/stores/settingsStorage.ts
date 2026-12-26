@@ -18,6 +18,7 @@ export interface PersistedSettings {
   showHistogram: boolean;
   /** 鼠标悬停图片即显示放大镜 */
   magnifierOnHover: boolean;
+  autoAlignEyes: boolean;
   similarityThreshold: number;
   timeGapSeconds: number;
   region: Region | null;
@@ -30,6 +31,7 @@ const DEFAULTS: PersistedSettings = {
   showImageInfo: false,
   showHistogram: false,
   magnifierOnHover: true,
+  autoAlignEyes: false,
   similarityThreshold: 90.0,
   timeGapSeconds: 10,
   region: null,
@@ -97,6 +99,7 @@ export async function loadSettings(): Promise<PersistedSettings> {
       showImageInfo: typeof parsed.showImageInfo === 'boolean' ? parsed.showImageInfo : DEFAULTS.showImageInfo,
       showHistogram: typeof parsed.showHistogram === 'boolean' ? parsed.showHistogram : DEFAULTS.showHistogram,
       magnifierOnHover: typeof parsed.magnifierOnHover === 'boolean' ? parsed.magnifierOnHover : DEFAULTS.magnifierOnHover,
+      autoAlignEyes: parsed.autoAlignEyes === true,
       similarityThreshold: typeof parsed.similarityThreshold === 'number' ? parsed.similarityThreshold : DEFAULTS.similarityThreshold,
       timeGapSeconds: typeof parsed.timeGapSeconds === 'number' ? parsed.timeGapSeconds : DEFAULTS.timeGapSeconds,
       region: isValidRegion(savedRegion) ? migrateRegion(savedRegion) : DEFAULTS.region,

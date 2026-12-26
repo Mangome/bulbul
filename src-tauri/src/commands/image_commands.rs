@@ -1,15 +1,73 @@
 //! 图片查询 Commands
 //!
-//! 提供 get_image_url、get_metadata、get_batch_metadata 命令。
+//! 提供预览、元数据和按需鸟眼定位。
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use std::sync::OnceLock;
 use std::sync::{Arc, Mutex};
 
+use crate::core::bird_eye::{BirdEye, EyeDetector};
 use crate::models::{AppError, ImageMetadata};
 use crate::state::SessionState;
 use crate::utils::paths::get_cache_file_path;
+use tauri::Manager;
 use tauri_plugin_opener::OpenerExt;
+
+/// 每次只提交当前组的一张。模型串行复用，解码和推理均不持有会话锁。
+#[tauri::command]
+pub async fn get_bird_eye(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<Mutex<SessionState>>>,
+    hash: String,
+) -> Result<Option<BirdEye>, String> {
+    static DETECTOR: OnceLock<Result<Mutex<EyeDetector>, String>> = OnceLock::new();
+    let (medium, cache, bird, cancelled) = {
+        let s = state.lock().map_err(|e| e.to_string())?;
+        let Some(meta) = s.metadata_cache.get(&hash) else {
+            return Ok(None);
+        };
+        // 多鸟时单个姿态候选可能属于另一只鸟，保留手动定位。
+        let [bird] = meta.detection_bboxes.as_slice() else {
+            return Ok(None);
+        };
+        (
+            get_cache_file_path(&s.cache_dir, &hash, "medium"),
+            s.cache_dir.join("result").join(format!("{hash}.eye.json")),
+            bird.clone(),
+            s.cancel_flag.clone(),
+        )
+    };
+    let path = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("bulbul/models/bird_eye_416.onnx");
+    tokio::task::spawn_blocking(move || {
+        if cancelled.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        let detector = DETECTOR
+            .get_or_init(|| {
+                EyeDetector::load(&path)
+                    .map(Mutex::new)
+                    .map_err(|e| format!("鸟眼模型不可用: {e}"))
+            })
+            .as_ref()
+            .map_err(Clone::clone)?;
+        let mut detector = detector.lock().map_err(|e| e.to_string())?;
+        let eye = detector
+            .locate(&medium, &cache, &bird, &cancelled)
+            .unwrap_or_else(|e| {
+                log::warn!("鸟眼定位失败 {hash}: {e}");
+                None
+            });
+        Ok(eye.filter(|p| !cancelled.load(Ordering::Acquire) && p.matches(&bird)))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
 
 /// 获取图片缓存文件路径
 ///

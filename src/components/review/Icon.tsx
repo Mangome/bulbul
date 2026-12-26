@@ -1,4 +1,5 @@
 const paths = {
+  eye: 'M2 12Q12 -3 22 12Q12 27 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
   down: 'M6 9l6 6 6-6',
   folder: 'M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v11H3zM3 10h18',
   swap: 'M3 8h17l-4-4M21 16H4l4 4',
