@@ -4,11 +4,19 @@ on:
   push:
     tags: ['v*']
 
-  # 允许手动触发（方便调试）
+  # 在默认分支上重试构建时，仍从原标签检出应用源码。
   workflow_dispatch:
+    inputs:
+      tag:
+        description: '要重新构建的发布标签，例如 v0.8.0'
+        required: true
+        type: string
 
 permissions:
   contents: write
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
   build:
@@ -31,14 +39,36 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          persist-credentials: false
+
+      - name: Check release target
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+              --jq '.[] | select(.draft == false) | .tag_name' > "$RUNNER_TEMP/published-tags"
+            if grep -Fxq "$RELEASE_TAG" "$RUNNER_TEMP/published-tags"; then
+              echo "Release $RELEASE_TAG is already published."
+              exit 1
+            fi
+          else
+            test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          fi
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
 
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
+      # ort-sys rc.12 从 OUT_DIR 回退三级定位 DirectML.dll，依赖 Cargo 旧目录布局。
+      - name: Install Rust 1.94.0
+        uses: dtolnay/rust-toolchain@1.94.0
         with:
           targets: ${{ matrix.rust_target }}
 
@@ -50,7 +80,7 @@ jobs:
 
       - name: Check tag and package versions
         shell: bash
-        run: node scripts/set-version.cjs --check "$GITHUB_REF_NAME"
+        run: node scripts/set-version.cjs --check "$RELEASE_TAG"
 
       - name: Install frontend dependencies
         run: npm ci
@@ -71,10 +101,10 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: 'Bulbul ${{ github.ref_name }}'
+          tagName: ${{ env.RELEASE_TAG }}
+          releaseName: 'Bulbul ${{ env.RELEASE_TAG }}'
           releaseBody: |
-            ## Bulbul ${{ github.ref_name }}
+            ## Bulbul ${{ env.RELEASE_TAG }}
 
             下载对应平台的安装包：
             - **Windows**: `.msi`
@@ -97,6 +127,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           persist-credentials: false
 
       - uses: actions/setup-python@v5
@@ -109,10 +140,10 @@ jobs:
         run: |
           set -euo pipefail
           python -m unittest discover -s scripts -p 'test_mirror_release.py'
-          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json databaseId \
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json databaseId \
             --jq '.databaseId' > "$RUNNER_TEMP/release-id"
           gh api "repos/$GITHUB_REPOSITORY/releases/$(cat "$RUNNER_TEMP/release-id")" > "$RUNNER_TEMP/release.json"
-          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/assets" \
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/assets" \
             --pattern latest.json --pattern '*.msi' --pattern '*.msi.sig' --pattern '*.dmg' \
             --pattern '*.app.tar.gz' --pattern '*.app.tar.gz.sig'
-          python scripts/mirror_release.py --verify-draft "$RUNNER_TEMP/release.json" "$RUNNER_TEMP/assets" "$GITHUB_REF_NAME"
+          python scripts/mirror_release.py --verify-draft "$RUNNER_TEMP/release.json" "$RUNNER_TEMP/assets" "$RELEASE_TAG"
