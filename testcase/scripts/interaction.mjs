@@ -31,9 +31,8 @@ try {
     await page.screenshot({ path: output + '/' + name + '.png' });
   };
   // Render the actual React entry. Only the native boundary is substituted.
-  await page.addInitScript(reviewFixture, {
-    sample: existsSync('temp/qa/bird0.jpg') && existsSync('temp/qa/bird1.jpg'),
-  });
+  const sample = existsSync('temp/qa/bird0.jpg') && existsSync('temp/qa/bird1.jpg');
+  await page.addInitScript(reviewFixture, { sample });
   await page.goto('http://127.0.0.1:' + server.httpServer.address().port);
   await photo('0-0').waitFor();
   assert.equal(await page.evaluate(() => window.qa.pickers), 1);
@@ -404,11 +403,43 @@ try {
   await wait(300);
   await button('更多操作').click();
   await button('鸟种统计').click();
-  await page.getByRole('button', { name: /拍摄地域/ }).click();
+  const region = page.getByRole('button', { name: /拍摄地域/ });
+  await region.click();
+  await page.getByLabel('搜索地域').fill('不存在的地域');
+  await page.getByText('没有匹配的地域').waitFor();
+  await key('Escape');
+  assert.ok(await region.evaluate((el) => el === document.activeElement));
+  await region.click();
   await page.getByLabel('搜索地域').fill('广东');
   await page.getByRole('button', { name: /广东/ }).first().click();
   await page.waitForFunction(() => window.qa.region?.minLat > 0);
   await key('Escape');
+  await button('更多操作').click();
+  await button('鸟种统计').click();
+  await page.getByRole('button', { name: /拍摄地域，广东/ }).waitFor();
+  // 结果到达顺序与重分组后的拍摄顺序相反。预览和定位都应使用第一组的竖幅。
+  await page.evaluate(() => {
+    const box = {
+      x1: 0.3, y1: 0.1, x2: 0.6, y2: 0.4, confidence: 0.9,
+      speciesName: '普通翠鸟', speciesConfidence: 0.85,
+    };
+    for (const hash of ['0-0', '2-1']) {
+      window.qa.emit('focus-score-update', {
+        hash, score: 77, method: 'BirdRegion', detectionBboxes: [box, box],
+      });
+    }
+  });
+  const speciesRow = page.getByRole('button', { name: /普通翠鸟，2 张/ });
+  await speciesRow.locator('canvas').waitFor();
+  if (sample) {
+    await page.waitForFunction(() => {
+      const canvas = document.querySelector('button[aria-label^="普通翠鸟"] canvas');
+      return canvas && canvas.height > canvas.width;
+    });
+  }
+  await speciesRow.click();
+  await page.locator('section').getByText('DSC_2-1.NEF', { exact: true }).waitFor();
+  await count(2);
   await button('分组总览').click();
   await page
     .getByRole('dialog', { name: '分组总览' })

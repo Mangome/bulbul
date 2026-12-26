@@ -230,7 +230,7 @@ The palette is organized around a single blue family that shifts character betwe
 
 Hierarchy roles map to tokens in `variables.css`: Display → `--font-size-display` (28px), Headline → `--font-size-headline` (24px), Title → `--font-size-title` (20px), Body → `--font-size-body` (15px), Label → `--font-size-label` (13px), Caption → `--font-size-caption` (11px). Three extension steps exist for product density, to be used sparingly: `--font-size-subtitle` (17px, between Body and Title), `--font-size-meta` (12px, auxiliary metadata), `--font-size-micro` (10px, badge counts and tiny indicators).
 
-**The Stat Exemption.** The SpeciesDashboard summary numerals (36px bold, tabular-nums) are the single sanctioned off-scale size in the system. They function as a glanceable tally at the top of a data panel, not a SaaS hero metric; no other surface may exceed Display (28px).
+**Species counts.** Use Title (20px semibold) for the two inline totals. Pair each species name with its photo count on the same baseline. Keep counts right aligned and let long names wrap.
 
 ### Named Rules
 
@@ -315,6 +315,12 @@ Easing is tokenized; choose by scenario, never improvise:
 - **Rows:** 44px min-height, 16px horizontal padding. Label (13px normal) on left, value (13px semibold, tabular-nums) on right.
 - **Action buttons:** Compact (28px height, 6px radius, 12px font). Five variants: default, primary, danger, confirm-danger, tinted. Each uses color-mix for tinted backgrounds rather than opaque fills.
 - **Close:** 28px circle, Parchment background, hover Border Silver.
+
+### Species Panel
+
+- Use a 4∶3 crop of the first matching photo, centered on that species in the displayed orientation. Clicking the row opens the same photo. Keep unidentified photos in a separate final row.
+- While analysis runs, keep thumbnail sizes stable. For up to four results, give the photos more space. A single result uses the full content width and needs no comparison bar.
+- Keep the region control and confidence threshold visible while scrolling. Region search occupies the list area and returns to the same scroll position when dismissed.
 
 ### Dialogs
 

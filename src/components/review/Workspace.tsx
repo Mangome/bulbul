@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, useMemo } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { GroupData, ImageMetadata } from '../../types';
-import { ImageLoader } from '../../hooks/useImageLoader';
+import type { ImageLoader } from '../../hooks/useImageLoader';
 import { useToastStore } from '../../stores/useToastStore';
 import { useThemeStore } from '../../stores/useThemeStore';
 import { useFocusScope } from '../../hooks/useFocusScope';
@@ -15,6 +15,7 @@ import { useReview } from './useReview';
 import s from './Review.module.css';
 
 export interface WorkspaceProps {
+  loader: ImageLoader;
   groups: GroupData[];
   metadata: Map<string, ImageMetadata>;
   folder: string;
@@ -35,6 +36,7 @@ type Menu = 'more' | 'folder' | 'group' | 'view' | 'groups' | 'clear' | null;
 
 export function Workspace(props: WorkspaceProps) {
   const {
+    loader,
     groups,
     metadata,
     folder,
@@ -47,7 +49,6 @@ export function Workspace(props: WorkspaceProps) {
   } = props;
   const [menu, setMenu] = useState<Menu>(null);
   const [context, setContext] = useState<{ hash: string; x: number; y: number } | null>(null);
-  const loader = useMemo(() => new ImageLoader(48), [props.revision]);
   const popover = useFocusScope<HTMLDivElement>(!!menu && menu !== 'groups' && menu !== 'clear');
   const trigger = useRef<HTMLElement | null>(null);
   const theme = useThemeStore();
@@ -74,7 +75,6 @@ export function Workspace(props: WorkspaceProps) {
   }, [props.jump]);
   const shortcut = /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl+';
   const name = folder.split(/[\\/]/).filter(Boolean).pop() || folder;
-  useEffect(() => () => loader.destroy(), [loader]);
 
   // Native dialogs and settings own focus while open, including Tab navigation.
   useEffect(() => {

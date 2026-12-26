@@ -18,10 +18,12 @@ export interface SpeciesAggregateResult {
   species: SpeciesStat[];
   /** 未识别图片数（有检测框但无 >= 85% 置信度物种） */
   unidentifiedCount: number;
+  firstUnidentifiedHash?: string;
   /** 有检测结果的图片总数 */
   detectedImageCount: number;
   /** 已识别鸟种数 */
   speciesCount: number;
+  pending: boolean;
 }
 
 /**
@@ -34,12 +36,19 @@ export interface SpeciesAggregateResult {
  */
 export function aggregateSpecies(
   metadataMap: Map<string, ImageMetadata>,
+  hashes: Iterable<string> = metadataMap.keys(),
 ): SpeciesAggregateResult {
-  const speciesCount = new Map<string, number>();
+  const byName = new Map<string, SpeciesStat>();
   let unidentifiedCount = 0;
+  let firstUnidentifiedHash: string | undefined;
   let detectedImageCount = 0;
+  let pending = false;
 
-  for (const meta of metadataMap.values()) {
+  // 批量元数据的返回顺序不固定。面板按分组内的拍摄顺序传入 hash。
+  for (const hash of hashes) {
+    const meta = metadataMap.get(hash);
+    if (!meta) continue;
+    if (meta.focusScoreMethod == null) pending = true;
     const bboxes = meta.detectionBboxes;
     if (!bboxes || bboxes.length === 0) continue;
 
@@ -48,9 +57,9 @@ export function aggregateSpecies(
     const identified = new Set<string>();
     for (const bbox of bboxes) {
       if (
-        bbox.speciesName
-        && bbox.speciesConfidence !== undefined
-        && bbox.speciesConfidence >= SPECIES_HIGH_CONFIDENCE
+        bbox.speciesName &&
+        bbox.speciesConfidence !== undefined &&
+        bbox.speciesConfidence >= SPECIES_HIGH_CONFIDENCE
       ) {
         identified.add(bbox.speciesName);
       }
@@ -58,21 +67,24 @@ export function aggregateSpecies(
 
     if (identified.size === 0) {
       unidentifiedCount++;
+      firstUnidentifiedHash ??= hash;
     } else {
       for (const name of identified) {
-        speciesCount.set(name, (speciesCount.get(name) ?? 0) + 1);
+        const item = byName.get(name);
+        if (item) item.count++;
+        else byName.set(name, { name, count: 1, firstHash: hash });
       }
     }
   }
 
-  const species: SpeciesStat[] = [...speciesCount.entries()]
-    .map(([name, count]) => ({ name, count }))
-    .sort((a, b) => b.count - a.count);
+  const species = [...byName.values()].sort((a, b) => b.count - a.count);
 
   return {
     species,
     unidentifiedCount,
+    firstUnidentifiedHash,
     detectedImageCount,
     speciesCount: species.length,
+    pending,
   };
 }

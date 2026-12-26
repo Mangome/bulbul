@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { ask } from '@tauri-apps/plugin-dialog';
@@ -9,6 +9,7 @@ import { useToastStore } from '../stores/useToastStore';
 import { useProcessing } from '../hooks/useProcessing';
 import { useTauriEvents } from '../hooks/useTauriEvents';
 import { useAutoUpdateCheck } from '../hooks/useAutoUpdateCheck';
+import { ImageLoader } from '../hooks/useImageLoader';
 import { FolderStatus } from './FolderStatus';
 import { ExportProgressDialog } from '../components/dialogs/ExportProgressDialog';
 import { ShortcutsDialog } from '../components/dialogs/ShortcutsDialog';
@@ -52,6 +53,9 @@ function MainPage() {
   const [initializing, setInitializing] = useState(true);
   const [loadingFolder, setLoadingFolder] = useState<string>();
   const [revision, setRevision] = useState(0);
+  // 工作区与鸟种列表共用同一批缩略图，换目录或强制重扫时一起失效。
+  const loader = useMemo(() => new ImageLoader(48), [currentFolder, revision]);
+  useEffect(() => () => loader.destroy(), [loader]);
   const [issues, setIssues] = useState<string[]>([]);
   const [mode, setMode] = useState('grid');
   const [modeJump, setModeJump] = useState<{ hash: string }>();
@@ -323,6 +327,7 @@ function MainPage() {
       {groups.length > 0 && metadata && (
         <Workspace
           key={currentFolder}
+          loader={loader}
           folder={currentFolder ?? ''}
           groups={groups}
           metadata={metadata}
@@ -360,6 +365,7 @@ function MainPage() {
       />
       {metadata && (
         <SpeciesDashboard
+          loader={loader}
           onJump={(hash) => {
             setModeJump({ hash });
             close();

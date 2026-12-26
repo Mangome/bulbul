@@ -1,116 +1,227 @@
-import { useFocusScope } from '../../hooks/useFocusScope';
-import { useGeoStore } from '../../stores/useGeoStore';
-import { useAppStore } from '../../stores/useAppStore';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, useInView } from 'motion/react';
 import { getRegionsGrouped, type Region } from '../../data/regions';
+import { useFocusScope } from '../../hooks/useFocusScope';
+import type { ImageLoader } from '../../hooks/useImageLoader';
 import { reclassify } from '../../services/processService';
-import { SPECIES_HIGH_CONFIDENCE } from '../../utils/speciesStats';
-// ============================================================
-// 鸟种统计面板 (SpeciesDashboard)
-//
-// 侧滑面板，复用 SettingsPanel 的布局风格。
-// 展示当前目录中已识别的鸟种统计（置信度 >= 85%）。
-// ============================================================
-
-import { useMemo, useEffect, useState } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
-import { aggregateSpecies, UNIDENTIFIED_KEY } from '../../utils/speciesStats';
+import { useAppStore } from '../../stores/useAppStore';
+import { useGeoStore } from '../../stores/useGeoStore';
+import type { ImageMetadata, SpeciesStat } from '../../types';
 import { DURATION, EASE, prefersReducedMotion } from '../../utils/motionTokens';
-import type { ImageMetadata } from '../../types';
+import {
+  aggregateSpecies,
+  SPECIES_HIGH_CONFIDENCE,
+  UNIDENTIFIED_KEY,
+} from '../../utils/speciesStats';
+import { clamp, orientedBoxes, ratio } from '../review/geometry';
+import { Icon } from '../review/Icon';
+import { Preview } from '../review/Preview';
 import cls from './SpeciesDashboard.module.css';
-
-// ─── Props ────────────────────────────────────────────
 
 export interface SpeciesDashboardProps {
   open: boolean;
   onClose: () => void;
-  onJump?: (hash: string) => void;
+  onJump: (hash: string) => void;
   metadataMap: Map<string, ImageMetadata>;
+  loader: ImageLoader;
 }
 
-// ─── SVG 图标 ────────────────────────────────────────
+const threshold = Math.round(SPECIES_HIGH_CONFIDENCE * 100) + '%';
 
-function IconClose() {
+// 用显示方向的检测框在 4:3 窗口中构图。同一张照片可以给不同鸟种取不同的景。
+function frameBird(meta: ImageMetadata, name: string) {
+  const boxes = orientedBoxes(meta);
+  const box =
+    name === UNIDENTIFIED_KEY
+      ? boxes[0]
+      : boxes.find(
+          (b) => b.speciesName === name && (b.speciesConfidence ?? 0) >= SPECIES_HIGH_CONFIDENCE,
+        );
+  if (!box || box.x2 <= box.x1 || box.y2 <= box.y1) return;
+  // 宽高以取景窗口为单位，鸟框留出约 20% 边距，远处小鸟最多放大到铺满时的 3 倍。
+  const aspect = ratio(meta) / (4 / 3);
+  const cover = Math.max(1, 1 / aspect);
+  const span = Math.max((box.x2 - box.x1) * aspect, box.y2 - box.y1);
+  const h = clamp(0.8 / span, cover, cover * 3);
+  const w = h * aspect;
+  return {
+    width: w * 100 + '%',
+    height: h * 100 + '%',
+    left: clamp(0.5 - ((box.x1 + box.x2) * w) / 2, 1 - w, 0) * 100 + '%',
+    top: clamp(0.5 - ((box.y1 + box.y2) * h) / 2, 1 - h, 0) * 100 + '%',
+  };
+}
+
+function BirdThumbnail({
+  hash,
+  name,
+  meta,
+  loader,
+}: {
+  hash: string;
+  name: string;
+  meta: ImageMetadata;
+  loader: ImageLoader;
+}) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const visible = useInView(ref);
   return (
-    <svg width="12" height="12" viewBox="0 0 15 15" fill="none">
-      <path
-        d="M11.5 3.5l-8 8M3.5 3.5l8 8"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-      />
-    </svg>
+    <span ref={ref} className={cls.thumbnail} aria-hidden="true">
+      {visible && (
+        <span style={frameBird(meta, name)}>
+          <Preview loader={loader} hash={hash} orientation={meta.orientation} quality="thumbnail" />
+        </span>
+      )}
+    </span>
   );
 }
 
-function IconBird() {
+function RegionPicker({
+  selected,
+  onChoose,
+}: {
+  selected: Region | null;
+  onChoose: (region: Region | null) => void;
+}) {
+  const [query, setQuery] = useState('');
+  const term = query.trim().toLowerCase();
+  const groups = getRegionsGrouped()
+    .map(({ label, regions }) => {
+      const primary = label === '全国';
+      const options: (Region | null)[] = primary ? [null, ...regions] : regions;
+      return {
+        label: primary ? '' : label,
+        options: options.filter(
+          (region) =>
+            (!primary && label.includes(term)) ||
+            (region?.name ?? '全球').includes(term) ||
+            region?.aliases?.some((alias) => alias.includes(term)),
+        ),
+      };
+    })
+    .filter((group) => group.options.length);
+
   return (
-    <svg width="14" height="14" viewBox="0 0 15 15" fill="none">
-      <path
-        d="M3 8c1-3 4-5 7-5M10 3l2 1-2 1"
-        stroke="currentColor"
-        strokeWidth="1.2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M2 10c2-1 4 0 6-1s3-3 4-5"
-        stroke="currentColor"
-        strokeWidth="1.2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
+    <div className={cls.picker}>
+      <label className={cls.search}>
+        <Icon name="search" />
+        <input
+          autoFocus
+          aria-label="搜索地域"
+          placeholder="搜索省份或国家"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+      </label>
+      <div className={cls.options}>
+        {!groups.length && (
+          <p className={cls.noMatches} role="status">
+            没有匹配的地域
+          </p>
+        )}
+        {groups.map(({ label, options }) => (
+          <div key={label} className={cls.regionGroup}>
+            {label && <h3>{label}</h3>}
+            <div>
+              {options.map((region) => {
+                const active = region?.name === selected?.name;
+                const name = region?.name ?? '全球';
+                return (
+                  <button key={name} aria-pressed={active} onClick={() => onChoose(region)}>
+                    {name}
+                    {active && <Icon name="check" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }
 
-/** 空状态鸟剪影插图 */
-function IconBirdPerched() {
+function EmptyResults({ pending, total }: { pending: boolean; total: number }) {
   return (
-    <svg width="40" height="40" viewBox="0 0 40 40" fill="none">
-      <path
-        d="M12 28c1-4 5-8 10-8 2 0 4 1 5 2M27 20l3 1-3 1.5M9 32c3-1 6 0 10-1.5s5-4 7-7"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M8 34c2-1 4 0 6-1M22 30c1 0 2-1 3-2"
-        stroke="currentColor"
-        strokeWidth="1.2"
-        strokeLinecap="round"
-      />
-    </svg>
+    <div className={cls.empty} role="status">
+      <svg width="80" height="64" viewBox="0 0 80 64" aria-hidden="true">
+        <path d="M12 48c8-8 17-18 22-29 5-11 20-11 24 0l9 4-9 2c-1 16-11 23-25 20l-6-2-15 5Z" />
+        <path d="M24 39c9-13 14-15 23-14-4 8-11 13-23 14ZM39 46l-2 6m10-8 2 6M12 56l56-8m-7 1 5-6" />
+        <circle cx="50" cy="19" r="1.6" fill="currentColor" stroke="none" />
+      </svg>
+      <strong>{pending ? '正在识别鸟种' : total ? '未检出鸟类' : '暂无照片信息'}</strong>
+      <span>
+        {pending
+          ? '识别结果会陆续显示在这里'
+          : total
+            ? '已检查当前文件夹中的 ' + total + ' 张照片'
+            : '请重新扫描当前文件夹'}
+      </span>
+    </div>
   );
 }
 
-// ─── 组件 ─────────────────────────────────────────────
-
-export function SpeciesDashboard({ open, onClose, metadataMap, onJump }: SpeciesDashboardProps) {
-  // P1: 只在面板打开时才计算聚合，关闭时跳过
-  const stats = useMemo(() => {
-    if (!open) return null;
-    return aggregateSpecies(metadataMap);
-  }, [open, metadataMap]);
+export function SpeciesDashboard({
+  open,
+  onClose,
+  metadataMap,
+  onJump,
+  loader,
+}: SpeciesDashboardProps) {
+  const groups = useAppStore((s) => s.groups);
+  const hashes = useMemo(
+    () => (open && groups.length ? groups.flatMap((g) => g.pictureHashes) : undefined),
+    [open, groups],
+  );
+  const stats = useMemo(
+    () => (open ? aggregateSpecies(metadataMap, hashes) : null),
+    [open, metadataMap, hashes],
+  );
 
   const reduced = prefersReducedMotion();
   const scope = useFocusScope<HTMLDivElement>(open);
+  const regionButton = useRef<HTMLButtonElement>(null);
   const geo = useGeoStore();
   const [choosing, setChoosing] = useState(false);
-  const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState('');
-  const pending = open && Array.from(metadataMap.values()).some((m) => m.focusScoreMethod == null);
+  const regionName = geo.selectedRegion?.name ?? '全球';
+  const pending = stats?.pending ?? false;
+  const rows = stats?.firstUnidentifiedHash
+    ? [
+        ...stats.species,
+        {
+          name: UNIDENTIFIED_KEY,
+          count: stats.unidentifiedCount,
+          firstHash: stats.firstUnidentifiedHash,
+        },
+      ]
+    : (stats?.species ?? []);
+  const maxCount = Math.max(stats?.species[0]?.count ?? 0, stats?.unidentifiedCount ?? 0);
+
   useEffect(() => {
     if (!open) {
       setChoosing(false);
-      setQuery('');
+      setResult('');
+      return;
     }
-  }, [open]);
+    function handleKey(e: KeyboardEvent) {
+      if (e.key !== 'Escape' || e.isComposing) return;
+      e.preventDefault();
+      if (choosing) {
+        setChoosing(false);
+        regionButton.current?.focus();
+      } else onClose();
+    }
+    document.addEventListener('keydown', handleKey);
+    return () => document.removeEventListener('keydown', handleKey);
+  }, [open, onClose, choosing]);
+
   async function choose(region: Region | null) {
     setChoosing(false);
-    setQuery('');
-    if (busy) return;
+    regionButton.current?.focus();
+    if (busy || pending || region?.name === geo.selectedRegion?.name) return;
+    setResult('');
     setBusy(true);
     const folder = useAppStore.getState().currentFolder;
     try {
@@ -124,42 +235,32 @@ export function SpeciesDashboard({ open, onClose, metadataMap, onJump }: Species
       setBusy(false);
     }
   }
-  function jump(name: string) {
-    for (const group of useAppStore.getState().groups) {
-      const hash = group.pictureHashes.find((h) =>
-        metadataMap
-          .get(h)
-          ?.detectionBboxes.some(
-            (b) => b.speciesName === name && (b.speciesConfidence ?? 0) >= SPECIES_HIGH_CONFIDENCE,
-          ),
-      );
-      if (hash) return onJump?.(hash);
-    }
+
+  function row({ name, count, firstHash: hash }: SpeciesStat) {
+    return (
+      <button
+        key={name}
+        className={cls.row}
+        data-unidentified={name === UNIDENTIFIED_KEY || undefined}
+        title="定位首张照片"
+        aria-label={name + '，' + count + ' 张，定位首张照片'}
+        onClick={() => onJump(hash)}
+      >
+        <BirdThumbnail loader={loader} hash={hash} name={name} meta={metadataMap.get(hash)!} />
+        <span className={cls.details}>
+          <span className={cls.name}>{name}</span>
+          <span className={cls.count}>
+            {count}
+            <small>张</small>
+          </span>
+          <span className={cls.track} aria-hidden="true">
+            <span style={{ width: (count / maxCount) * 100 + '%' }} />
+          </span>
+        </span>
+        <Icon name="next" />
+      </button>
+    );
   }
-
-  const maxCount = useMemo(() => {
-    if (!stats) return 1;
-    if (stats.species.length === 0 && stats.unidentifiedCount === 0) return 1;
-    const maxSpecies = stats.species[0]?.count ?? 0;
-    return Math.max(maxSpecies, stats.unidentifiedCount);
-  }, [stats]);
-
-  const hasData = stats !== null && (stats.species.length > 0 || stats.unidentifiedCount > 0);
-
-  // ESC 关闭
-  useEffect(() => {
-    if (!open) return;
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (choosing) {
-          e.preventDefault();
-          setChoosing(false);
-        } else onClose();
-      }
-    };
-    document.addEventListener('keydown', handleKey);
-    return () => document.removeEventListener('keydown', handleKey);
-  }, [open, onClose, choosing]);
 
   return (
     <AnimatePresence>
@@ -172,7 +273,6 @@ export function SpeciesDashboard({ open, onClose, metadataMap, onJump }: Species
           transition={{ duration: reduced ? 0 : DURATION.normal, ease: EASE.standard }}
         >
           <div className={cls.backdrop} onClick={onClose} />
-
           <motion.div
             ref={scope}
             role="dialog"
@@ -187,123 +287,67 @@ export function SpeciesDashboard({ open, onClose, metadataMap, onJump }: Species
             }}
             transition={{ duration: reduced ? 0 : DURATION.slow, ease: EASE.outQuint }}
           >
-            {/* 头部 */}
-            <div className={cls.header}>
-              <span className={cls.title}>鸟种统计</span>
-              <button className={cls.closeBtn} onClick={onClose} aria-label="关闭鸟种统计">
-                <IconClose />
-              </button>
-            </div>
-
-            <div className={cls.content}>
-              <button
-                className={cls.region}
-                disabled={busy || !!pending}
-                aria-expanded={choosing}
-                onClick={() => setChoosing(!choosing)}
-              >
-                拍摄地域 <strong>{geo.selectedRegion?.name ?? '全球'} ⌄</strong>
-              </button>
-              {choosing && (
-                <div className={cls.regions}>
-                  <input
-                    autoFocus
-                    aria-label="搜索地域"
-                    placeholder="搜索地域"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                  />
-                  <button onClick={() => void choose(null)}>全球</button>
-                  {getRegionsGrouped()
-                    .flatMap((g) => g.regions)
-                    .filter(
-                      (r) =>
-                        r.name.includes(query) ||
-                        r.aliases?.some((a) => a.includes(query.toLowerCase())),
-                    )
-                    .map((region) => (
-                      <button key={region.name} onClick={() => void choose(region)}>
-                        {region.name}
-                      </button>
-                    ))}
-                </div>
-              )}
-              {(busy || pending || result) && (
-                <span className={cls.emptyHint} role="status">
-                  {busy ? '正在重新分类' : pending ? '分析中' : result}
+            <header className={cls.header}>
+              <div className={cls.heading}>
+                <h2>鸟种统计</h2>
+                <span role="status" className={cls.status}>
+                  {busy ? '正在重新分类' : pending && rows.length ? '正在识别鸟种' : result}
                 </span>
-              )}
-              {/* 汇总 */}
-              <div className={cls.group}>
-                <div className={cls.summary}>
-                  <div className={cls.summaryItem}>
-                    <span className={cls.summaryValue}>{stats.speciesCount}</span>
-                    <span className={cls.summaryLabel}>鸟种</span>
-                  </div>
-                  <div className={cls.summaryItem}>
-                    <span className={cls.summaryValue}>{stats.detectedImageCount}</span>
-                    <span className={cls.summaryLabel}>有检测结果</span>
-                  </div>
-                </div>
+                <button className={cls.close} onClick={onClose} aria-label="关闭鸟种统计">
+                  <Icon name="close" />
+                </button>
               </div>
-
-              {/* 鸟种列表 */}
-              <div className={cls.group}>
-                <div className={cls.groupHeader}>
-                  <span className={cls.groupIcon}>
-                    <IconBird />
-                  </span>
-                  <span className={cls.groupTitle}>识别结果 · 置信度 ≥ 85%</span>
-                </div>
-
-                {!hasData ? (
-                  <div className={cls.empty}>
-                    <span className={cls.emptyIcon}>
-                      <IconBirdPerched />
-                    </span>
-                    <span className={cls.emptyTitle}>{pending ? '正在识别' : '未检出鸟类'}</span>
-                  </div>
+              <div className={cls.summary}>
+                {choosing || !stats.detectedImageCount ? (
+                  <span>拍摄地域</span>
                 ) : (
-                  <>
-                    {stats.species.map((item) => (
-                      <button
-                        key={item.name}
-                        className={cls.barRow}
-                        title="定位首张照片"
-                        onClick={() => jump(item.name)}
-                      >
-                        <span className={cls.barLabel} title={item.name}>
-                          {item.name}
-                        </span>
-                        <div className={cls.barTrack}>
-                          <div
-                            className={`${cls.barFill} ${cls.barFillAnimated}`}
-                            style={{ width: `${(item.count / maxCount) * 100}%` }}
-                          />
-                        </div>
-                        <span className={cls.barCount}>{item.count}</span>
-                      </button>
-                    ))}
-
-                    {stats.unidentifiedCount > 0 && (
-                      <>
-                        {stats.species.length > 0 && <div className={cls.separator} />}
-                        <div className={`${cls.barRow} ${cls.barRowUnidentified}`}>
-                          <span className={cls.barLabel}>{UNIDENTIFIED_KEY}</span>
-                          <div className={cls.barTrack}>
-                            <div
-                              className={`${cls.barFillUnidentified} ${cls.barFillAnimated}`}
-                              style={{ width: `${(stats.unidentifiedCount / maxCount) * 100}%` }}
-                            />
-                          </div>
-                          <span className={cls.barCount}>{stats.unidentifiedCount}</span>
-                        </div>
-                      </>
+                  <div className={cls.totals}>
+                    {stats.speciesCount > 0 && (
+                      <span>
+                        <b>{stats.speciesCount}</b>种鸟
+                      </span>
                     )}
-                  </>
+                    <span>
+                      <b>{stats.detectedImageCount}</b>张鸟类照片
+                    </span>
+                  </div>
                 )}
+                <button
+                  ref={regionButton}
+                  className={cls.region}
+                  disabled={pending}
+                  aria-disabled={busy || pending}
+                  aria-expanded={choosing}
+                  aria-label={'拍摄地域，' + regionName}
+                  title={pending ? '分析完成后可切换地域' : '切换拍摄地域'}
+                  onClick={() => !busy && setChoosing(!choosing)}
+                >
+                  <Icon name="location" />
+                  {regionName}
+                  <Icon name="down" />
+                </button>
               </div>
+            </header>
+            {choosing && <RegionPicker selected={geo.selectedRegion} onChoose={choose} />}
+            <div
+              className={cls.results}
+              hidden={choosing}
+              data-few={(!pending && rows.length <= 4) || undefined}
+            >
+              {rows.length ? (
+                rows.map(row)
+              ) : (
+                <EmptyResults pending={pending} total={metadataMap.size} />
+              )}
             </div>
+            {!choosing && rows.length > 0 && (
+              <p className={cls.note}>
+                <Icon name="info" />
+                {stats.speciesCount
+                  ? '置信度 ≥ ' + threshold + '，同一张照片中每种鸟只计一次'
+                  : '检测到鸟，但没有鸟种的识别置信度达到 ' + threshold}
+              </p>
+            )}
           </motion.div>
         </motion.div>
       )}
