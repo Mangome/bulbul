@@ -13,13 +13,13 @@
 }
 
 .panel {
-  --gutter: min(20px, 5.6vw);
+  --gutter: var(--drawer-inset);
   position: relative;
-  width: min(362px, 100vw);
+  width: var(--drawer-width);
   display: flex;
   flex-direction: column;
   background: var(--color-bg-primary);
-  border-left: 1px solid var(--panel-border);
+  border-left: 1px solid var(--color-border);
   font-size: var(--font-size-label);
   font-variant-numeric: tabular-nums;
   user-select: none;
@@ -41,7 +41,7 @@
 
 .header {
   margin: 0 var(--gutter);
-  padding: 20px 0 var(--spacing-base);
+  padding: 20px 0 12px;
   border-bottom: 1px solid var(--color-border-light);
 }
 
@@ -61,7 +61,7 @@
 }
 
 .heading h2 {
-  font-size: var(--font-size-title);
+  font-size: 18px;
   margin-right: var(--spacing-sm);
 }
 
@@ -71,9 +71,8 @@
   justify-content: center;
   width: 28px;
   height: 28px;
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-sm);
   color: var(--color-text-secondary);
-  background: var(--color-bg-tertiary);
 }
 
 .close svg {
@@ -88,7 +87,7 @@
 }
 
 .summary {
-  margin-top: var(--spacing-base);
+  margin-top: var(--spacing-sm);
   flex-wrap: wrap;
   color: var(--color-text-secondary);
 }
@@ -105,21 +104,20 @@
 }
 
 .totals b {
-  font-size: var(--font-size-title);
-  font-weight: var(--font-weight-semibold);
+  font-size: 14px;
+  font-weight: var(--font-weight-medium);
   color: var(--color-text-primary);
 }
 
 .region {
   gap: 5px;
   margin-left: auto;
-  padding: 0 8px;
+  padding: 0 7px;
+  margin-right: -6px;
   min-height: 30px;
   border-radius: var(--radius-md);
   color: var(--color-text-primary);
   font-weight: var(--font-weight-medium);
-  border: 1px solid var(--color-border);
-  background: var(--color-bg-primary);
 }
 
 .region svg,
@@ -130,7 +128,7 @@
 }
 
 .region svg:first-child {
-  color: var(--review-mark);
+  color: var(--color-text-secondary);
 }
 
 .region[aria-expanded='true'] svg:last-child {
@@ -139,7 +137,6 @@
 
 .region:hover:not([aria-disabled='true']),
 .region[aria-expanded='true'] {
-  border-color: var(--review-mark);
   background: var(--color-primary-light);
 }
 
@@ -161,18 +158,44 @@
   padding: 10px calc(var(--gutter) - 10px) 0;
 }
 
+.results {
+  flex: 1;
+  padding-top: 0;
+  --count-columns: minmax(0, 1fr) 46px 44px;
+}
+.columns {
+  display: grid;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--color-bg-primary);
+  padding: 12px 12px 5px 10px;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-meta);
+  grid-template-columns: var(--count-columns);
+  gap: 8px;
+  text-align: right;
+}
+.columns span:first-child {
+  text-align: left;
+}
 .row {
+  scroll-margin-top: 36px;
   width: 100%;
   display: flex;
   align-items: center;
   text-align: left;
-  padding: 8px 10px;
-  gap: var(--spacing-md);
-  border-radius: var(--radius-lg);
+  padding: 6px 12px 6px 10px;
+  gap: 15px;
+  border-radius: var(--radius-sm);
 }
 
 .row:hover {
-  background: var(--color-selected-bg);
+  background: var(--color-surface-hover);
+}
+
+.row:hover .name {
+  color: var(--color-primary);
 }
 
 .row:focus-visible {
@@ -181,12 +204,12 @@
 
 .thumbnail {
   flex: none;
-  width: 68px;
+  width: 72px;
   aspect-ratio: 4 / 3;
   position: relative;
   overflow: hidden;
   background: var(--color-bg-tertiary);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-xs);
 }
 
 .thumbnail > span {
@@ -209,58 +232,48 @@
   flex: 1;
   min-width: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: var(--count-columns);
   gap: 8px;
-  align-items: baseline;
-  font-size: var(--font-size-body);
-  font-weight: var(--font-weight-semibold);
+  align-items: center;
+  font-size: 14px;
+  font-weight: var(--font-weight-medium);
 }
-
 .name {
   overflow-wrap: anywhere;
 }
-
 .count {
-  white-space: nowrap;
+  text-align: right;
 }
-
-.count small {
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-meta);
-  font-weight: var(--font-weight-normal);
-  margin-left: 4px;
-}
-
-.track,
-.track > span {
-  display: block;
-  height: 3px;
-  border-radius: var(--radius-xs);
-}
-
-.track {
-  grid-column: 1 / -1;
-  background: var(--color-border-inverse);
-}
-
-.track > span {
-  min-width: 2px;
-  background: color-mix(in srgb, var(--review-mark) 76%, var(--color-text-muted));
-  transition: width var(--transition-normal);
-}
-
-.row > svg {
-  width: 14px;
-  height: 14px;
+.kept {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
   color: var(--color-text-muted);
+}
+.kept:has(svg) {
+  color: var(--review-mark);
+  font-weight: var(--font-weight-semibold);
+}
+.kept svg {
+  width: 15px;
+  height: 15px;
+  stroke-width: 2.4;
+}
+@media (max-width: 360px) {
+  .results {
+    --count-columns: minmax(0, 1fr) 36px 34px;
+  }
+  .row {
+    gap: 8px;
+  }
+  .thumbnail {
+    width: 56px;
+  }
 }
 
 .row[data-unidentified] {
   color: var(--color-text-secondary);
-}
-
-.row[data-unidentified] .track > span {
-  background: var(--color-text-muted);
 }
 
 .row + .row[data-unidentified] {
@@ -275,34 +288,32 @@
   border-top: 1px solid var(--color-border-light);
 }
 
-/* 分析期间保持行高稳定。只有一项时无需比较数量，留出更大画幅。 */
+/* 分析期间保持行高稳定。只有一项时留出更大画幅。 */
 .results[data-few] .thumbnail {
   width: min(30vw, 104px);
 }
 
-.results[data-few] .row:only-child {
+.results[data-few] .row:only-of-type {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
 }
 
-.results[data-few] .row:only-child .thumbnail {
+.results[data-few] .row:only-of-type .thumbnail {
   grid-column: 1 / -1;
   width: 100%;
 }
 
-.results[data-few] .row:only-child .details {
+.results[data-few] .row:only-of-type .details {
   font-size: var(--font-size-subtitle);
-}
-
-.results[data-few] .row:only-child .track {
-  display: none;
 }
 
 .note {
   display: flex;
   align-items: center;
   gap: var(--spacing-sm);
-  margin: var(--spacing-base) var(--gutter) var(--spacing-lg);
+  margin: 8px var(--gutter) 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border-light);
   color: var(--color-text-muted);
   font-size: var(--font-size-meta);
 }

@@ -6,7 +6,8 @@ import { useThemeStore } from '../../stores/useThemeStore';
 import { useFocusScope } from '../../hooks/useFocusScope';
 import { Overview } from './Overview';
 import { ContextMenu } from '../canvas/ContextMenu';
-import { crop } from './geometry';
+import { SPECIES_HIGH_CONFIDENCE } from '../../utils/speciesStats';
+import { crop, GRID_GAP, FRAME_CAPTION } from './geometry';
 import { Icon } from './Icon';
 import { Filmstrip } from './Filmstrip';
 import { SingleControls } from './SingleControls';
@@ -65,10 +66,9 @@ export function Workspace(props: WorkspaceProps) {
   const viewportHeight = v.viewport.current?.clientHeight ?? 0;
   const longGroup = mode === 'grid' && viewportHeight > 0 && v.layout.height > viewportHeight;
   const first = v.layout.tiles[0];
-  const visibleRows = first
-    ? Math.max(1, Math.floor((viewportHeight - 8) / (first.height + 8)))
-    : 1;
-  const firstIndex = first ? Math.floor((v.scroll + 4) / (first.height + 8)) * v.layout.cols : 0;
+  const stride = (first?.height ?? 0) + GRID_GAP + (v.captions ? FRAME_CAPTION : 0);
+  const visibleRows = first ? Math.max(1, Math.floor((viewportHeight - 8) / stride)) : 1;
+  const firstIndex = first ? Math.floor((v.scroll + 4) / stride) * v.layout.cols : 0;
   useEffect(() => props.onMode(mode), [props.onMode, mode]);
   useEffect(() => {
     if (props.jump) v.locate(props.jump.hash);
@@ -196,12 +196,49 @@ export function Workspace(props: WorkspaceProps) {
     return () => window.removeEventListener('keydown', handle);
   });
 
+  const bird = info?.detectionBboxes.find(
+    (box) => box.speciesName && (box.speciesConfidence ?? 0) >= SPECIES_HIGH_CONFIDENCE,
+  )?.speciesName;
+  const groupActions = (
+    <button aria-label="本组操作" aria-expanded={menu === 'group'} onClick={() => open('group')}>
+      {v.wide ? '本组 ' + hashes.length + ' 张　已选 ' : '本组已选 '}
+      {count}
+      <Icon name="down" />
+    </button>
+  );
+  const compareActions = (
+    <>
+      <button aria-label="退出对比" title="返回 (Esc)" onClick={v.back}>
+        <Icon name="prev" />
+      </button>
+      <button aria-pressed={v.onlyPicks} onClick={() => v.setOnlyPicks(!v.onlyPicks)}>
+        {v.onlyPicks ? '看全组' : '只看已选'}
+      </button>
+      <button aria-label="交换参照图" disabled={!v.focus} onClick={v.swap}>
+        <Icon name="swap" />
+        交换参照
+      </button>
+      {zoomed && v.focus && (
+        <button
+          aria-pressed={!!zoom.lens.independent}
+          onClick={() => zoom.unlink(zoom.lens.independent ? undefined : v.focus)}
+        >
+          {zoom.lens.independent ? '重新联动' : '微调候选'}
+        </button>
+      )}
+      {zoomed && <span className={s.factor}>{zoom.lens.scale.toFixed(1)}×</span>}
+    </>
+  );
+  const summary = !single && !v.pairHeader && !v.captions;
   return (
     <>
       <div
         ref={v.root}
         className={s.app}
         data-mode={mode}
+        data-wide={v.wide || undefined}
+        data-caption={v.captions || undefined}
+        data-summary={summary || undefined}
         data-aiming={zoom.aiming}
         onClickCapture={(e) => {
           const btn = e.target instanceof Element ? e.target.closest('button') : null;
@@ -221,14 +258,26 @@ export function Workspace(props: WorkspaceProps) {
               <span>{name}</span>
               <Icon name="down" />
             </button>
-            <button
-              aria-label="分组总览"
-              title="分组总览"
-              aria-expanded={menu === 'groups'}
-              onClick={() => open('groups')}
-            >
-              <strong>{v.groupIndex + 1}</strong> / {groups.length} 组
-            </button>
+            {v.wide ? (
+              <button
+                className={s.birdLink}
+                aria-label={bird ? '查看鸟种统计，' + bird : '查看鸟种统计'}
+                title={bird ? bird + ' · 鸟种统计' : '鸟种统计'}
+                onClick={onSpecies}
+              >
+                <Icon name="bird" />
+                <span>{bird ?? '鸟种统计'}</span>
+              </button>
+            ) : (
+              <button
+                aria-label="分组总览"
+                title="分组总览"
+                aria-expanded={menu === 'groups'}
+                onClick={() => open('groups')}
+              >
+                <strong>{v.groupIndex + 1}</strong> / {groups.length} 组
+              </button>
+            )}
           </div>
           <div className={s.tabs} role="group" aria-label="视图">
             <button
@@ -297,12 +346,11 @@ export function Workspace(props: WorkspaceProps) {
               disabled={!selection.selectedCount || props.disabled}
               onClick={onExport}
             >
-              <Icon name="export" />
               导出
             </button>
           </div>
         </header>
-        {!single && (
+        {summary && (
           <section className={s.summary}>
             {reviewing ? (
               <>
@@ -321,28 +369,7 @@ export function Workspace(props: WorkspaceProps) {
                 </button>
               </>
             ) : v.compare ? (
-              <>
-                <button aria-label="退出对比" onClick={v.back}>
-                  <Icon name="prev" />
-                </button>
-                <button aria-pressed={v.onlyPicks} onClick={() => v.setOnlyPicks(!v.onlyPicks)}>
-                  {v.onlyPicks ? '看全组' : '只看已选'}
-                </button>
-                {zoomed && v.focus && (
-                  <button
-                    aria-pressed={!!zoom.lens.independent}
-                    onClick={() => zoom.unlink(zoom.lens.independent ? undefined : v.focus)}
-                  >
-                    {zoom.lens.independent ? '重新联动' : '微调候选'}
-                  </button>
-                )}
-                <span className={s.spacer} />
-                {zoomed && <span className={s.factor}>{zoom.lens.scale.toFixed(1)}×</span>}
-                <button aria-label="交换参照图" disabled={!v.focus} onClick={v.swap}>
-                  <Icon name="swap" />
-                  交换参照
-                </button>
-              </>
+              compareActions
             ) : (
               <>
                 <button className={s.sequence} onClick={v.reveal} title="回到当前帧">
@@ -353,6 +380,9 @@ export function Workspace(props: WorkspaceProps) {
                 <span className={s.filename} title={photo?.name}>
                   {photo?.name}
                 </span>
+                {v.wide && info?.focusScore != null && (
+                  <span className={s.range}>合焦 {Math.round(info.focusScore)}</span>
+                )}
                 {longGroup && (
                   <span className={s.range}>
                     {firstIndex + 1}–
@@ -365,13 +395,7 @@ export function Workspace(props: WorkspaceProps) {
                     评分中
                   </span>
                 )}
-                <button
-                  aria-label="本组操作"
-                  aria-expanded={menu === 'group'}
-                  onClick={() => open('group')}
-                >
-                  本组已选 {count} <Icon name="down" />
-                </button>
+                {!v.wide && groupActions}
               </>
             )}
           </section>
@@ -521,6 +545,7 @@ export function Workspace(props: WorkspaceProps) {
           </footer>
         ) : (
           <Filmstrip
+            actions={v.wide ? (v.compare ? compareActions : groupActions) : undefined}
             onOverview={() => open('groups')}
             onView={() => open('view')}
             viewing={menu === 'view'}

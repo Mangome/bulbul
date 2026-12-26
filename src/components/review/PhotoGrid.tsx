@@ -5,7 +5,15 @@ import type { ImageLoader } from '../../hooks/useImageLoader';
 import { DURATION, EASE } from '../../utils/motionTokens';
 import type { ImageMetadata } from '../../types';
 import { visibleRows } from '../../utils/viewport';
-import { bestFocus, crop, eyeFrameSize, type Tile } from './geometry';
+import {
+  bestFocus,
+  crop,
+  eyeFrameSize,
+  GRID_GAP,
+  PAIR_CAPTION,
+  REVIEW_CAPTION,
+  type Tile,
+} from './geometry';
 import { relative } from './useLens';
 import { Preview, Histogram } from './Preview';
 import { Icon } from './Icon';
@@ -24,6 +32,41 @@ function score(meta?: ImageMetadata) {
   if (meta.focusScore != null) return '合焦 ' + Math.round(meta.focusScore);
   if (meta.focusScoreMethod === 'Undetected') return '未检出';
   return meta.focusScoreMethod ? '暂无评分' : '评分中';
+}
+
+function ComparisonScores({ view: v, metadata }: Pick<Props, 'view' | 'metadata'>) {
+  // 只要组内有眼周分，就在切换候选时保留这一行。
+  const hasEyeScore = useMemo(() => {
+    for (const point of v.eyes.values()) if (point.focusScore != null) return true;
+    return false;
+  }, [v.eyes]);
+  if (!v.pairHeader) return null;
+  const focus = (hash: string) => {
+    const meta = metadata.get(hash);
+    if (meta?.focusScore != null) return Math.round(meta.focusScore);
+    return <span>{hash ? score(meta) : '–'}</span>;
+  };
+  const eye = (hash: string) => v.eyes.get(hash)?.focusScore ?? <span>–</span>;
+  return (
+    <div className={s.scores} style={{ top: v.pairHeader.top, height: PAIR_CAPTION }}>
+      <table aria-label="左侧固定参照与右侧候选评分">
+        <tbody>
+          <tr>
+            <td>{focus(v.active)}</td>
+            <th scope="row">合焦</th>
+            <td>{focus(v.focus)}</td>
+          </tr>
+          {hasEyeScore && (
+            <tr title="眼周局部清晰度，仅供相似照片间比较">
+              <td>{eye(v.active)}</td>
+              <th scope="row">眼周</th>
+              <td>{eye(v.focus)}</td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
 function Frame({
@@ -48,6 +91,10 @@ function Frame({
   const z = lens.scale;
   const eye = v.eyes.get(hash);
   const eyeScore = eye?.focusScore != null ? '眼周 ' + eye.focusScore : '';
+  const showEye = v.mode === 'grid' && lens.eyeAligned && !!eyeScore;
+  const topScore =
+    v.hashes.length > 1 && (lens.eyeAligned ? showEye && hash === v.bestEye : hash === best);
+  const topTitle = showEye ? '组内眼周评分最高' : '组内合焦最高';
   const transform =
     'translate(' + (0.5 - p.x * z) * 100 + '%, ' + (0.5 - p.y * z) * 100 + '%) scale(' + z + ')';
   const quality =
@@ -93,25 +140,70 @@ function Frame({
         </div>
       ) : (
         <>
-          {v.compare && (
-            <div className={s.role}>
+          {v.captions && (
+            <div
+              className={s.caption}
+              title={name + ' · ' + info}
+              style={v.split ? { top: 2 * height + GRID_GAP } : undefined}
+              data-current={hash === v.focus}
+            >
+              <strong>{ordinal}</strong>
+              <span className={s.filename}>{name}</span>
+              <span className={s.rating} data-best-eye={showEye ? hash === v.bestEye : undefined}>
+                {topScore && (
+                  <i role="img" title={topTitle} aria-label={topTitle}>
+                    <Icon name="target" />
+                  </i>
+                )}
+                {showEye ? eyeScore : score(meta)}
+              </span>
+              {selected && (
+                <i className={s.kept} aria-hidden="true">
+                  <Icon name="check" />
+                </i>
+              )}
+            </div>
+          )}
+          {v.pairHeader ? (
+            <div
+              className={s.pairLabel}
+              style={{
+                top: v.pairHeader.top - y,
+                left: (width - v.pairHeader.slot) / 2,
+                width: v.pairHeader.slot,
+                height: PAIR_CAPTION,
+              }}
+            >
+              {fixed && <Icon name="pin" />}
               <strong>
-                {fixed ? (
-                  <>
-                    <Icon name="pin" />
-                    固定参照
-                  </>
-                ) : (
-                  '候选'
-                )}{' '}
-                {ordinal}
-                {!fixed && ' / ' + v.hashes.length}
+                {fixed ? '固定参照' : '候选'} {ordinal}
               </strong>
-              <span title={name}>{name}</span>
-              {eyeScore && <span title="眼周局部清晰度，仅供相似照片间比较">{eyeScore}</span>}
-              <span>{score(meta)}</span>
+              <span className={s.filename} title={name}>
+                {name}
+              </span>
               {!failed && <span>{source}</span>}
             </div>
+          ) : (
+            v.compare && (
+              <div className={s.role}>
+                <strong>
+                  {fixed ? (
+                    <>
+                      <Icon name="pin" />
+                      固定参照
+                    </>
+                  ) : (
+                    '候选'
+                  )}{' '}
+                  {ordinal}
+                  {!fixed && ' / ' + v.hashes.length}
+                </strong>
+                <span title={name}>{name}</span>
+                {eyeScore && <span title="眼周局部清晰度，仅供相似照片间比较">{eyeScore}</span>}
+                <span>{score(meta)}</span>
+                {!failed && <span>{source}</span>}
+              </div>
+            )
           )}
           {v.split && (
             <button
@@ -131,10 +223,17 @@ function Frame({
                 orientation={meta?.orientation}
                 quality="thumbnail"
               />
-              {eye && <b className={s.eyeMark} aria-hidden style={{
-                width: eyeFrameSize(eye.diameterRatio, width, height),
-                left: eye.x * 100 + '%', top: eye.y * 100 + '%',
-              }} />}
+              {eye && (
+                <b
+                  className={s.eyeMark}
+                  aria-hidden
+                  style={{
+                    width: eyeFrameSize(eye.diameterRatio, width, height),
+                    left: eye.x * 100 + '%',
+                    top: eye.y * 100 + '%',
+                  }}
+                />
+              )}
               <i
                 style={{
                   width: 100 / z + '%',
@@ -150,7 +249,7 @@ function Frame({
             aria-pressed={selected}
             className={s.pic}
             data-photo={hash}
-            style={v.split ? { top: height + 8 } : undefined}
+            style={v.split ? { top: height + GRID_GAP } : undefined}
             onFocus={(e) => {
               if (e.currentTarget.matches(':focus-visible')) v.focusFrame(hash);
             }}
@@ -173,14 +272,21 @@ function Frame({
                 overlay={v.options.showDetectionOverlay ? meta : undefined}
               />
             </span>
-            {eye && <b className={s.eyeMark} aria-hidden style={{
-              width: eyeFrameSize(eye.diameterRatio, width, height, z),
-              left: (0.5 + (eye.x - p.x) * z) * 100 + '%',
-              top: (0.5 + (eye.y - p.y) * z) * 100 + '%',
-            }} />}
-            {v.mode === 'grid' && lens.eyeAligned && eyeScore && (
+            {eye && (
+              <b
+                className={s.eyeMark}
+                aria-hidden
+                style={{
+                  width: eyeFrameSize(eye.diameterRatio, width, height, z),
+                  left: (0.5 + (eye.x - p.x) * z) * 100 + '%',
+                  top: (0.5 + (eye.y - p.y) * z) * 100 + '%',
+                }}
+              />
+            )}
+            {showEye && !v.captions && (
               <span className={s.eyeScore} data-best-eye={v.bestEye === hash}>
-                {eyeScore}{v.bestEye === hash && ' · 最高'}
+                {eyeScore}
+                {v.bestEye === hash && ' · 最高'}
               </span>
             )}
           </button>
@@ -194,12 +300,12 @@ function Frame({
               <Icon name="pin" />
             </button>
           )}
-          {v.mode === 'grid' && v.hashes.length > 1 && hash === best && (
+          {!v.captions && v.mode === 'grid' && v.hashes.length > 1 && hash === best && (
             <span className={s.best} title="组内合焦最高" role="img" aria-label="组内合焦最高">
               <Icon name="target" />
             </span>
           )}
-          {!single && (
+          {!single && !v.captions && (
             <span aria-hidden="true" className={s.check}>
               <Icon name="check" />
             </span>
@@ -211,12 +317,12 @@ function Frame({
               </button>
               <span title={name}>{name}</span>
             </div>
-          ) : (
+          ) : !v.captions || v.options.showImageInfo ? (
             <div className={s.meta}>
               <span>{name}</span>
               <span>{info}</span>
             </div>
-          )}
+          ) : null}
           {v.options.showHistogram && meta && <Histogram meta={meta} />}
           {failed ? (
             <button className={s.retry} title={name} onClick={() => retry(attempt + 1)}>
@@ -225,7 +331,8 @@ function Frame({
           ) : (
             single && (
               <span className={s.resolution}>
-                {source} · {eyeScore && eyeScore + ' · '}{score(meta)}
+                {source} · {eyeScore && eyeScore + ' · '}
+                {score(meta)}
               </span>
             )
           )}
@@ -251,9 +358,11 @@ export function PhotoGrid(props: Props) {
   const reduced = useReducedMotion();
   const best = useMemo(() => bestFocus(v.hashes, metadata), [v.hashes, metadata]);
   const height = v.viewport.current?.clientHeight || window.innerHeight;
+  // Keep the tallest grid caption and its gutter mounted as the photo leaves the viewport.
+  const overscan = REVIEW_CAPTION + GRID_GAP;
   const visible = v.compare
     ? v.layout.tiles
-    : visibleRows(v.layout.tiles, v.scroll - 50, v.scroll + height + 50);
+    : visibleRows(v.layout.tiles, v.scroll - overscan, v.scroll + height + overscan);
   // Read final bounds after the ResizeObserver settles. Only animate one shared photo.
   useLayoutEffect(() => {
     const from = v.origin.current?.get(v.active);
@@ -315,6 +424,7 @@ export function PhotoGrid(props: Props) {
         </div>
       ) : (
         <div className={s.grid} style={{ height: v.layout.height }}>
+          {v.pairHeader && <ComparisonScores view={v} metadata={metadata} />}
           {visible.map((tile) => (
             <Frame key={tile.hash} {...props} tile={tile} best={best} />
           ))}

@@ -41,7 +41,7 @@
 
 .primary {
   background: var(--color-primary);
-  color: var(--color-text-inverse);
+  color: var(--color-on-primary);
   border: none;
   box-shadow: var(--shadow-subtle);
 }

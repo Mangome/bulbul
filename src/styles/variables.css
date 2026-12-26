@@ -1,34 +1,28 @@
 /* ============================================================================
    Bulbul Design System - 设计令牌系统
 
-   品牌理念：摄影师的专业工作室
-   - 精致细节，不浮夸，富有意图
-   - 深靛蓝 + 纯净背景，高对比度与清晰文字
-   - 极简主义与优雅的结合
-
-   核心配色：
-   - Light Mode: 纯白背景 + 深靛蓝主色（#1E3A5F）+ 高对比中性色
-   - Dark Mode: 深靛背景 + 亮蓝主色（#4A90E2）+ 柔和中性色
+   选片工作区以雾白或石墨灰衬托照片，蓝色用于入选、焦点和主操作。
 ============================================================================ */
 
 :root {
-  --review-stage: #e3e6ea;
-  --review-tools: #f8f9fb;
-  --review-mark: #1668bb;
+  --review-stage: #eceeed;
+  --review-tools: #f7f8f8;
+  --review-mark: #2669a9;
   /* 鸟眼框叠在照片上，亮暗主题使用同一种绿色。 */
   --review-eye-frame: #00ff40;
-  --review-cursor: #223449;
+  --review-cursor: #23303b;
   --review-preview: #101215;
   /* ────────────────────────────────────────────────────────────────
      主色调系统 (深靛蓝 - 专业工作室)
   ──────────────────────────────────────────────────────────────── */
-  --color-primary: #1E3A5F;
-  --color-primary-hover: #264A78;
-  --color-primary-active: #152D4A;
+  --color-primary: #214c76;
+  --color-on-primary: #f8f9f9;
+  --color-primary-hover: #286092;
+  --color-primary-active: #183b60;
   --color-primary-light: #E4ECF5;
 
   /* RGB 分量 - 用于 rgba() 构造半透明装饰（光晕/阴影/选中态等） */
-  --color-primary-rgb: 30, 58, 95;
+  --color-primary-rgb: 33, 76, 118;
 
   /* ────────────────────────────────────────────────────────────────
      语义色
@@ -39,32 +33,32 @@
   --color-warning-light: #F5ECD4;
   --color-danger: #B33B3B;
   --color-danger-light: #F5DEDE;
-  --color-info: #1E3A5F;
-  --color-info-light: #E4ECF5;
+  --color-info: var(--color-primary);
+  --color-info-light: var(--color-primary-light);
 
   /* ────────────────────────────────────────────────────────────────
      选中态 (使用主色系)
   ──────────────────────────────────────────────────────────────── */
-  --color-selected: #1E3A5F;
-  --color-selected-bg: rgba(30, 58, 95, 0.08);
-  --color-selected-border: rgba(30, 58, 95, 0.3);
+  --color-selected: var(--color-primary);
+  --color-selected-bg: rgba(var(--color-primary-rgb), 0.08);
+  --color-selected-border: rgba(var(--color-primary-rgb), 0.3);
 
   /* 画布选中色 — 比主色更鲜明的蓝色变体，在照片边缘保证辨识度 */
-  --color-selection-canvas: #2563A8;
-  --color-selection-canvas-rgb: 37, 99, 168;
+  --color-selection-canvas: var(--review-mark);
+  --color-selection-canvas-rgb: 38, 105, 169;
 
   /* ────────────────────────────────────────────────────────────────
      中性色系 (高对比度，文字清晰)
   ──────────────────────────────────────────────────────────────── */
-  --color-text-primary: #1D1D1F;
-  --color-text-secondary: #545d68;
-  --color-text-muted: #596471;
+  --color-text-primary: #1a2025;
+  --color-text-secondary: #545c64;
+  --color-text-muted: #5d656c;
   --color-text-inverse: #FFFFFF;
-  --color-bg-primary: #FFFFFF;
-  --color-bg-secondary: #F5F5F7;
-  --color-bg-tertiary: #E8E8ED;
-  --color-border: #D2D2D7;
-  --color-border-light: #E8E8ED;
+  --color-bg-primary: #f8f9f9;
+  --color-bg-secondary: #f0f2f2;
+  --color-bg-tertiary: #e7e9ea;
+  --color-border: #d5d9db;
+  --color-border-light: #dde0e1;
 
   /* ────────────────────────────────────────────────────────────────
      透明层变量 (暗色模式使用 rgba，亮色模式引用中性色)
@@ -93,6 +87,9 @@
   --panel-bg: rgba(255, 255, 255, 0.88);
   --panel-border: rgba(0, 0, 0, 0.06);
   --panel-radius: 8px;
+  --drawer-width: min(382px, 100vw);
+  --drawer-inset: min(24px, 5.7vw);
+  --radius-photo: 1px;
 
   /* 胶片条 */
   --filmstrip-height: 72px;
@@ -102,7 +99,7 @@
   /* ────────────────────────────────────────────────────────────────
      遮罩系统
   ──────────────────────────────────────────────────────────────── */
-  --overlay-light: rgba(0, 0, 0, 0.3);
+  --overlay-light: #10172052;
   --overlay-medium: rgba(0, 0, 0, 0.35);
   --overlay-heavy: rgba(0, 0, 0, 0.4);
 
@@ -132,8 +129,8 @@
   /* ────────────────────────────────────────────────────────────────
      字体系统
   ──────────────────────────────────────────────────────────────── */
-  --font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
-    'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial,
+  --font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI',
+    'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial,
     sans-serif;
 
   /* 字体尺寸刻度 (语义化，对齐 DESIGN.md 排版角色)
@@ -226,20 +223,22 @@
 ════════════════════════════════════════════════════════════════════════════ */
 
 [data-theme="dark"] {
-  --review-stage: #151719;
-  --review-tools: #25292e;
-  --review-mark: #61adff;
-  --review-cursor: #f6f9ff;
+  --review-stage: #17191b;
+  --overlay-light: #080c105e;
+  --review-tools: #202326;
+  --review-mark: #86bfff;
+  --review-cursor: #e2e6e9;
   /* ────────────────────────────────────────────────────────────────
      主色调系统 (亮蓝)
   ──────────────────────────────────────────────────────────────── */
-  --color-primary: #4A90E2;
-  --color-primary-hover: #5FA0F0;
-  --color-primary-active: #3B7FD6;
-  --color-primary-light: rgba(74, 144, 226, 0.15);
+  --color-primary: #85baf2;
+  --color-on-primary: #0f2b49;
+  --color-primary-hover: #9bccff;
+  --color-primary-active: #69a6e5;
+  --color-primary-light: rgba(var(--color-primary-rgb), 0.15);
 
   /* RGB 分量 - 用于 rgba() 构造半透明装饰（光晕/阴影/选中态等） */
-  --color-primary-rgb: 74, 144, 226;
+  --color-primary-rgb: 133, 186, 242;
 
   /* ────────────────────────────────────────────────────────────────
      语义色 (暗色适配)
@@ -250,32 +249,32 @@
   --color-warning-light: rgba(224, 168, 48, 0.15);
   --color-danger: #E05A5A;
   --color-danger-light: rgba(224, 90, 90, 0.15);
-  --color-info: #4A90E2;
-  --color-info-light: rgba(74, 144, 226, 0.15);
+  --color-info: var(--color-primary);
+  --color-info-light: var(--color-primary-light);
 
   /* ────────────────────────────────────────────────────────────────
      选中态
   ──────────────────────────────────────────────────────────────── */
-  --color-selected: #4A90E2;
-  --color-selected-bg: rgba(74, 144, 226, 0.12);
-  --color-selected-border: rgba(74, 144, 226, 0.4);
+  --color-selected: var(--color-primary);
+  --color-selected-bg: rgba(var(--color-primary-rgb), 0.12);
+  --color-selected-border: rgba(var(--color-primary-rgb), 0.4);
 
-  /* 画布选中色 — 暗色模式直接使用主色，在深色照片边缘辨识度足够 */
-  --color-selection-canvas: #4A90E2;
-  --color-selection-canvas-rgb: 74, 144, 226;
+  /* 画布选中色，与选片工作区一致 */
+  --color-selection-canvas: var(--review-mark);
+  --color-selection-canvas-rgb: 134, 191, 255;
 
   /* ────────────────────────────────────────────────────────────────
      中性色系 (深靛背景 + 高对比文字)
   ──────────────────────────────────────────────────────────────── */
-  --color-text-primary: #F5F5F7;
-  --color-text-secondary: #A1A1A6;
-  --color-text-muted: #adb6c0;
+  --color-text-primary: #eaedf0;
+  --color-text-secondary: #b4bbc1;
+  --color-text-muted: #a1a9b0;
   --color-text-inverse: #FFFFFF;
-  --color-bg-primary: #1C1C1E;
-  --color-bg-secondary: #242426;
-  --color-bg-tertiary: #2C2C2E;
-  --color-border: #38383A;
-  --color-border-light: #2C2C2E;
+  --color-bg-primary: #202326;
+  --color-bg-secondary: #1b1e21;
+  --color-bg-tertiary: #34383c;
+  --color-border: #383c40;
+  --color-border-light: #34383b;
 
   /* ────────────────────────────────────────────────────────────────
      透明层变量 (暗色模式使用 rgba 半透明)

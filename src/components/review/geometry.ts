@@ -204,6 +204,24 @@ export interface Tile {
   width: number;
   height: number;
 }
+export const GRID_GAP = 8;
+export const FRAME_CAPTION = 28;
+export const REVIEW_CAPTION = 32;
+export const PAIR_CAPTION = 62;
+
+// 用整组中最高的显示画幅预留题注，横竖幅切换时参照和评分都保持原位。
+export function comparisonHeader(
+  hashes: string[],
+  metadata: Map<string, ImageMetadata>,
+  width: number,
+  height: number,
+) {
+  const slot = (width - GRID_GAP) / 2;
+  let tallest = 0;
+  for (const hash of hashes) tallest = Math.max(tallest, slot / ratio(metadata.get(hash)));
+  return { slot, top: Math.max(0, (height - PAIR_CAPTION - tallest) / 2) };
+}
+
 export function grid(
   hashes: string[],
   metadata: Map<string, ImageMetadata>,
@@ -213,7 +231,7 @@ export function grid(
   detail = false,
   caption = 0,
 ) {
-  const gap = 8;
+  const gap = GRID_GAP;
   const n = hashes.length;
   const aspects = hashes.map((hash) => ratio(metadata.get(hash)));
   if (pair) {

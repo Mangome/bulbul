@@ -108,7 +108,7 @@
   border: none;
   border-radius: var(--radius-sm);
   background: var(--color-primary);
-  color: var(--color-text-inverse);
+  color: var(--color-on-primary);
   font-size: var(--font-size-label);
   font-weight: var(--font-weight-medium);
   cursor: pointer;

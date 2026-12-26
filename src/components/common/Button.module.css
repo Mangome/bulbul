@@ -52,7 +52,7 @@
 
 .primary {
   background-color: var(--color-primary);
-  color: var(--color-text-inverse);
+  color: var(--color-on-primary);
   border: 1px solid var(--color-primary);
   box-shadow: var(--shadow-subtle);
 }

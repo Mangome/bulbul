@@ -163,6 +163,8 @@ export interface SpeciesStat {
   name: string;
   /** 包含该鸟种的图片数量（同图多框去重） */
   count: number;
+  /** 其中已入选的照片数 */
+  selectedCount: number;
   /** 按拍摄顺序首次出现的照片，同时用于列表预览和定位 */
   firstHash: string;
 }

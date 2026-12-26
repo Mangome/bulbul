@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   candidate,
+  comparisonHeader,
+  FRAME_CAPTION,
+  GRID_GAP,
+  PAIR_CAPTION,
   inspect,
   bestFocus,
   crop,
@@ -69,6 +73,40 @@ describe('连拍布局与候选', () => {
     expect(group.tiles.filter((t) => t.y + t.height <= 630)).toHaveLength(6);
     expect(group.tiles[11].y + group.tiles[11].height).toBeCloseTo(group.height);
     expect(grid(hashes.slice(0, 6), new Map(), 1240, 630, false).height).toBeCloseTo(630);
+  });
+  it('六张连拍的题注与下一行保留间隙，末行题注完整可见', () => {
+    const { tiles, cols, height } = grid(
+      hashes.slice(0, 6),
+      new Map(),
+      1240,
+      630,
+      false,
+      false,
+      FRAME_CAPTION,
+    );
+    expect(cols).toBe(3);
+    expect(height).toBe(630);
+    for (const [i, tile] of tiles.entries()) {
+      const bottom = tile.y + tile.height + FRAME_CAPTION;
+      const next = tiles[i + cols];
+      expect(bottom).toBeLessThanOrEqual(height);
+      if (next) expect(next.y - bottom).toBeCloseTo(GRID_GAP);
+    }
+  });
+  it('横竖候选使用同一评分栏，栏底紧贴整组最高画幅', () => {
+    const mixed = new Map([['2', metadata(500, 1000)]]);
+    for (const data of [mixed, new Map()]) {
+      const { slot, top } = comparisonHeader(['0', '1', '2'], data, 1240, 630);
+      const pairs = ['1', '2'].map(
+        (other) => grid(['0', other], data, 1240, 630, true, false, PAIR_CAPTION).tiles,
+      );
+      expect(pairs[0][0]).toEqual(pairs[1][0]);
+      expect(top + PAIR_CAPTION).toBeCloseTo(Math.min(...pairs.flat().map((tile) => tile.y)));
+      for (const [, right] of pairs) {
+        expect(right.x + right.width / 2).toBeCloseTo(1240 - slot / 2);
+        expect(right.y + right.height).toBeLessThanOrEqual(630);
+      }
+    }
   });
   it('候选旋转与替换不移动参照，窄屏上下排', () => {
     const data = new Map([['2', metadata(500, 1000)]]);

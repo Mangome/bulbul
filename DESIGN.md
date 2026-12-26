@@ -2,36 +2,37 @@
 name: Bulbul
 description: RAW image culling tool for bird photographers
 colors:
-  deep-gorge-blue: "#1E3A5F"
-  clear-sky-blue: "#4A90E2"
-  gorge-hover: "#264A78"
-  gorge-active: "#152D4A"
-  sky-hover: "#5FA0F0"
-  sky-active: "#3B7FD6"
+  deep-gorge-blue: "#214C76"
+  clear-sky-blue: "#85BAF2"
+  gorge-hover: "#286092"
+  gorge-active: "#183B60"
+  sky-hover: "#9BCCFF"
+  sky-active: "#69A6E5"
   gorge-light: "#E4ECF5"
-  sky-light: "rgba(74,144,226,0.15)"
-  gorge-vivid: "#2563A8"
-  sky-canvas: "#4A90E2"
-  review-stage: "#E3E6EA"
-  review-stage-dark: "#151719"
-  review-tools: "#F8F9FB"
-  review-tools-dark: "#25292E"
-  review-mark: "#1668BB"
-  review-mark-dark: "#61ADFF"
+  sky-light: "rgba(133,186,242,0.15)"
+  gorge-vivid: "#2669A9"
+  sky-canvas: "#86BFFF"
+  review-stage: "#ECEEED"
+  review-stage-dark: "#17191B"
+  review-tools: "#F7F8F8"
+  review-tools-dark: "#202326"
+  review-mark: "#2669A9"
+  review-mark-dark: "#86BFFF"
   review-eye-frame: "#00FF40"
-  review-cursor: "#223449"
-  review-cursor-dark: "#F6F9FF"
+  review-cursor: "#23303B"
+  review-cursor-dark: "#E2E6E9"
   review-preview: "#101215"
-  fog-white: "#F5F5F7"
-  slate-mist: "#545D68"
-  ash-whisper: "#596471"
-  ink-black: "#1D1D1F"
-  paper: "#FFFFFF"
-  parchment: "#E8E8ED"
-  charcoal-depth: "#1C1C1E"
-  shadow-stone: "#2C2C2E"
-  border-silver: "#D2D2D7"
-  border-dusk: "#38383A"
+  fog-white: "#F0F2F2"
+  slate-mist: "#545C64"
+  ash-whisper: "#5D656C"
+  ink-black: "#1A2025"
+  paper: "#F8F9F9"
+  on-primary-dark: "#0F2B49"
+  parchment: "#E7E9EA"
+  charcoal-depth: "#202326"
+  shadow-stone: "#34383C"
+  border-silver: "#D5D9DB"
+  border-dusk: "#383C40"
   forest-calm: "#2E7D4F"
   forest-light: "#E0F0E5"
   canopy-bright: "#5CB870"
@@ -45,49 +46,60 @@ colors:
   panel-frost-dark: "rgba(28,28,30,0.90)"
 typography:
   display:
-    fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif"
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif"
     fontSize: "28px"
     fontWeight: 600
     lineHeight: 1.3
   headline:
-    fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif"
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif"
     fontSize: "24px"
     fontWeight: 600
     lineHeight: 1.3
   title:
-    fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif"
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif"
     fontSize: "20px"
     fontWeight: 600
     lineHeight: 1.3
+  drawer-title:
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif"
+    fontSize: "18px"
+    fontWeight: 600
+    lineHeight: 1.4
+  subtitle:
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif"
+    fontSize: "17px"
+    fontWeight: 600
+    lineHeight: 1.4
   body:
-    fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif"
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif"
     fontSize: "15px"
     fontWeight: 400
     lineHeight: 1.6
   label:
-    fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif"
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif"
     fontSize: "13px"
     fontWeight: 500
     lineHeight: 1.4
     letterSpacing: "normal"
   meta:
-    fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif"
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif"
     fontSize: "12px"
     fontWeight: 400
     lineHeight: 1.4
   control:
-    fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif"
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif"
     fontSize: "14px"
     fontWeight: 500
     lineHeight: 1.4
   caption:
-    fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif"
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif"
     fontSize: "11px"
     fontWeight: 600
     lineHeight: 1.4
 rounded:
-  photo: "3px"
+  photo: "1px"
   xs: "2px"
+  pick: "3px"
   sm: "4px"
   md: "6px"
   lg: "8px"
@@ -105,16 +117,16 @@ spacing:
 components:
   button-primary:
     backgroundColor: "{colors.deep-gorge-blue}"
-    textColor: "#FFFFFF"
+    textColor: "{colors.paper}"
     rounded: "{rounded.sm}"
     padding: "8px 16px"
     size: md
   button-primary-hover:
     backgroundColor: "{colors.gorge-hover}"
-    textColor: "#FFFFFF"
+    textColor: "{colors.paper}"
   button-primary-active:
     backgroundColor: "{colors.gorge-active}"
-    textColor: "#FFFFFF"
+    textColor: "{colors.paper}"
   button-secondary:
     backgroundColor: "{colors.fog-white}"
     textColor: "{colors.ink-black}"
@@ -133,7 +145,7 @@ components:
     textColor: "{colors.gorge-hover}"
   badge-primary:
     backgroundColor: "{colors.deep-gorge-blue}"
-    textColor: "#FFFFFF"
+    textColor: "{colors.paper}"
     rounded: "{rounded.pill}"
     padding: "2px 8px"
   badge-success:
@@ -150,13 +162,13 @@ components:
     backgroundColor: "{colors.deep-gorge-blue}"
     textColor: "#FFFFFF"
     rounded: "12px"
-    height: "24px"
-    width: "44px"
+    height: "20px"
+    width: "36px"
   toggle-off:
     backgroundColor: "{colors.border-silver}"
     rounded: "12px"
-    height: "24px"
-    width: "44px"
+    height: "20px"
+    width: "36px"
   panel-frosted:
     backgroundColor: "{colors.panel-frost}"
     rounded: "{rounded.lg}"
@@ -173,7 +185,7 @@ components:
 
 Bulbul helps bird photographers scan a burst, keep promising poses, compare eye detail and export the originals. Photographs keep their aspect ratio, brightness and capture order. The frame corners identify the keyboard target. A blue check and thin border indicate a pick. A pin identifies a reference. The focus score offers guidance and never changes the selection.
 
-Use the layout to show scope. Directory and group navigation sit on the left. The center switches between burst, single and comparison views. Undo, settings, the cross-group collection and export sit on the right. Group decisions stay next to the group count. Keep explanations in accessible labels, tooltips and contextual help.
+Use the layout to show scope. The folder and species sit at the top left. The group overview sits beside the filmstrip. The center switches between burst, single and comparison views. Undo, settings, the cross-group collection and export sit on the right. Group decisions stay next to the group count. Keep explanations in accessible labels, tooltips and contextual help.
 
 ## 2. Colors
 
@@ -181,22 +193,13 @@ The palette is organized around a single blue family that shifts character betwe
 
 ### Primary
 
-- **Deep Gorge Blue** (#1E3A5F): The core identity color. Used for primary buttons, active states, selected indicators, and focus rings in light mode. Carries authority without aggression; reads as professional depth.
-- **Clear Sky Blue** (#4A90E2): The dark-mode counterpart of Deep Gorge Blue. Replaces it as the primary accent when the background shifts to dark. Used identically: primary actions, active states, selections. Brighter to maintain contrast against dark surfaces.
-- **Gorge Hover** (#264A78) / **Sky Hover** (#5FA0F0): Interactive feedback for primary actions. One step lighter than the base primary.
-- **Gorge Active** (#152D4A) / **Sky Active** (#3B7FD6): Pressed state for primary actions. One step darker than the base primary.
-- **Gorge Light** (#E4ECF5) / **Sky Light** (rgba(74,144,226,0.15)): Tinted background for selected rows, ghost button hover, and subtle emphasis zones. The light-mode variant is opaque and clearly blue-tinted; the dark-mode variant uses alpha transparency for the same effect.
-- The review workspace reads the stage, toolbar, cursor and selection colors from the review variables. Existing Canvas 2D primitives continue to read `--color-selection-canvas`.
+Use Deep Gorge Blue (#214C76) with light text (#F8F9F9) in light mode and Clear Sky Blue (#85BAF2) with dark text (#0F2B49) in dark mode. Use `--color-on-primary` for text and symbols on filled primary controls. Use the hover and active tokens to vary the fill during interaction.
 
 ### Neutral
 
-- **Paper** (#FFFFFF) / **Ink Black** (#1D1D1F): Surface and text extremes. Neither is pure: Ink Black carries a barely perceptible cool cast, Paper is technically white but always adjacent to tinted surfaces.
-- **Fog White** (#F5F5F7): Secondary surface. Sidebar backgrounds, setting panels, grouped cards. The faint blue undertone becomes visible when placed next to Paper.
-- **Parchment** (#E8E8ED): Tertiary surface and light borders. Hover states on secondary buttons, divider backgrounds, inactive track fills.
-- **Slate Mist** (#545D68): Secondary text. Descriptions, metadata labels, de-emphasized content.
-- **Ash Whisper** (#596471) supports secondary metadata on light surfaces. Its dark equivalent is #ADB6C0.
-- **Charcoal Depth** (#1C1C1E) / **Shadow Stone** (#2C2C2E): Dark-mode secondary and tertiary surfaces. Warmer than they appear; the context of pure-black backgrounds makes them read as elevated.
-- **Border Silver** (#D2D2D7) / **Border Dusk** (#38383A): Structural borders in light and dark modes respectively. Used on inputs, card edges, and separators.
+Use Paper (#F8F9F9) and Charcoal Depth (#202326) for the drawers. Fog White (#F0F2F2) and the darker #1B1E21 support secondary surfaces. Parchment (#E7E9EA) and Shadow Stone (#34383C) mark hovered controls. Structural borders use #D5D9DB and #383C40.
+
+Primary text uses #1A2025 and #EAEDF0. Secondary text uses #545C64 and #B4BBC1. Use #5D656C and #A1A9B0 for supplementary details such as filenames and score labels.
 
 ### Semantic
 
@@ -208,11 +211,11 @@ The palette is organized around a single blue family that shifts character betwe
 
 **The One Family Rule.** The entire chromatic identity is carried by one blue family. No secondary accent, no complementary color, no decorative palette. Semantic colors appear only in their functional roles (success, warning, danger); they are never used decoratively. The blue family is the only color that can appear on an otherwise neutral surface without being tied to a specific semantic function.
 
-**Review surfaces.** Use the CSS variables in `variables.css`. The stage uses `--review-stage` (#e3e6ea or #151719), and navigation uses `--review-tools` (#f8f9fb or #25292e). Use `--review-mark` for picks and `--review-cursor` for the active frame. Mark detected eyes with a hollow green square centered on the eye. Use `--review-eye-frame` in both themes. Scale the square with the estimated eye diameter in each view, keeping the stroke 2 px wide and the square at least 14 px across. Single view uses a neutral dark surround.
+**Review surfaces.** Use the CSS variables in `variables.css`. The stage uses `--review-stage` (#eceeed or #17191B), and navigation uses `--review-tools` (#f7f8f8 or #202326). Use `--review-mark` for picks and `--review-cursor` for the active frame. Mark detected eyes with a hollow green square centered on the eye. Use `--review-eye-frame` in both themes. Scale the square with the estimated eye diameter in each view, keeping the stroke 2 px wide and the square at least 14 px across. Single view uses a neutral dark surround.
 
 ## 3. Typography
 
-**Body Font:** System font stack (-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, sans-serif)
+Use the system font stack in `--font-family`. On Windows prefer Segoe UI Variable Text for Latin text and Microsoft YaHei UI for Chinese.
 **No display font.** A single well-tuned sans carries every role: headings, body, labels, data, and UI controls.
 
 **Character:** The typeface is invisible by design. It borrows the user's platform native, so it feels like it belongs on their machine from the first launch. No personality to notice, no quirks to overcome. The hierarchy does the work; the font stays out of the way.
@@ -220,7 +223,7 @@ The palette is organized around a single blue family that shifts character betwe
 ### Hierarchy
 
 - **Display** (semibold 600, 28px, 1.3): Dialog titles and hero headings. Rare in a culling tool; appears only in About and onboarding.
-- **Headline** (semibold 600, 24px, 1.3): Section headers in settings panels. Group titles within the settings drawer.
+- **Headline** (semibold 600, 24px, 1.3): Major page headings. Drawer titles use 18px and section labels use 13px.
 - **Title** (semibold 600, 20px, 1.3): Subsection headers. Rare; the app's information density favors compact labels over hierarchical headings.
 - **Body** (normal 400, 15px, 1.6): Prose content, descriptions, and general reading text. Max line length 65ch where applicable. This is also the root font size.
 - **Label** (medium 500, 13px, 1.4): UI controls, setting row labels, button text, filmstrip metadata. The workhorse size for interactive surfaces. Tabular-nums variant for numeric values (file counts, percentages, dimensions).
@@ -273,7 +276,7 @@ Easing is tokenized; choose by scenario, never improvise:
 ### Buttons
 
 - **Shape:** Tightly rounded (4px radius), no rounded corners as identity. Compact and functional.
-- **Primary:** Deep Gorge Blue background, white text, subtle shadow. Padding 8px 16px (md), 6px 12px (sm). Hover brightens to Gorge Hover with shadow upgrade. Active darkens to Gorge Active with shadow return. Active press: scale(0.98) over 80ms with bounce easing.
+- Primary buttons use the theme’s primary fill and matching text. Export uses a compact text label.
 - **Secondary:** Fog White background, Ink Black text, border-silver border. Hover upgrades to Parchment background with subtle shadow. No decorative borders.
 - **Ghost:** Transparent background, Deep Gorge Blue text. Hover fills with Gorge Light. Used for non-critical actions, tool toggles, and inline triggers.
 - **Focus-visible:** 2px solid primary outline, offset 1px. Identical across all variants.
@@ -288,38 +291,33 @@ Easing is tokenized; choose by scenario, never improvise:
 ### Badge
 
 - **Shape:** Pill (999px radius). Min-width 20px, height 20px. Always centered text.
-- **Primary:** Deep Gorge Blue background, white text, subtle shadow. Used for counts and status indicators on primary surfaces.
+- Primary badges use the same background and text colors as primary buttons.
 - **Success / Warning:** Forest Calm / Amber Hollow background, white text. Used for completion and caution indicators.
 - **Default:** Fog White background, Slate Mist text, border-light outline. For non-critical metadata.
 - **OnPrimary:** White 25% opacity background, white text. Nested inside primary buttons to add counts (e.g., "Export (3)").
 
 ### Toggle
 
-- **Shape:** Pill track (44px x 24px, 12px radius) with circular knob (20px diameter).
-- **Off:** Border Silver track, white knob with fine shadow. Dark mode: white 15% opacity track.
-- **On:** Deep Gorge Blue track, white knob translated 20px right. Dark mode: Clear Sky Blue track.
-- **Transition:** 200ms cubic-bezier(0.4, 0, 0.2, 1) on both background-color and knob transform. No bounce; toggles should feel decisive, not playful.
+Use a 36 × 20 px track with a 16 px knob and 16 px travel. Keep the clickable area at least 36 px high. Use the neutral track for off and the primary fill for on.
 
 ### Review workspace
 
-- Reserve 52 px for navigation, 38 px for group actions and 74 px for the filmstrip at desktop sizes. Wrap the header on narrow screens.
-- Fit a complete burst first. At 1280 × 800 the default grid fits twelve 3∶2 landscape photographs. Detail density favors larger images and virtual scrolling.
-- Use equal observation slots in comparison view, stacked on narrow screens. The right candidate can change aspect ratio without shifting the reference. Show each preview source and focus score independently.
+- The desktop header is 52 px high. Group controls and comparison controls share the 74 px filmstrip. A line under the thumbnail marks the current group. Below 960 px, place group actions above the photos and keep the overview in the header.
+- In burst view at 960 × 620 or larger, groups of up to six frames have 28 px captions. Place the frame number, filename, score and pick mark below the image. Hide the filename first when space runs short. Use 1 px corners on photos and 8 px between frames.
+- For longer bursts and smaller windows use one 38 px information row. At 1280 × 800 the default grid fits twelve 3∶2 landscape photographs. Detail density favors larger images and virtual scrolling.
+- Use equal observation slots in comparison view, stacked on narrow screens. From 960 px wide, reserve 62 px above the tallest frame in the group. Align focus and eye scores across the center gap. Keep the reference and scores in place when swapping between portrait and landscape candidates.
 - Point and press Z or activate the crosshair to set the linked crop. Map the target relative to the detected bird when possible. Keep the crop stable through later classification updates.
 - Only the shared photograph can move between modes, for up to 200 ms. Stepping through images replaces the pixels immediately. Respect reduced motion in CSS, Motion and the Web Animations API.
 
 ### Settings Panel
 
-- Settings and species use the same right drawer, up to 362 px wide. Allow 300 ms to enter and 200 ms to exit. Return keyboard focus to the opening control.
-- **Cards:** 10px radius, Paper background, hairline bottom border. Dark mode: Shadow Stone background, no shadow.
-- **Rows:** 44px min-height, 16px horizontal padding. Label (13px normal) on left, value (13px semibold, tabular-nums) on right.
-- **Action buttons:** Compact (28px height, 6px radius, 12px font). Five variants: default, primary, danger, confirm-danger, tinted. Each uses color-mix for tinted backgrounds rather than opaque fills.
-- **Close:** 28px circle, Parchment background, hover Border Silver.
+- Settings and species share a right drawer up to 382 px wide with up to 24 px of horizontal padding. Use an 18 px title and a 28 px close button. Return keyboard focus to the opening control.
+- Separate settings sections with hairlines. Keep labels on the left and values or switches on the right. Use tabular figures for numeric values.
 
 ### Species Panel
 
 - Use a 4∶3 crop of the first matching photo, centered on that species in the displayed orientation. Clicking the row opens the same photo. Keep unidentified photos in a separate final row.
-- While analysis runs, keep thumbnail sizes stable. For up to four results, give the photos more space. A single result uses the full content width and needs no comparison bar.
+- Align picked and total counts under persistent column headings. Count each species once per photograph. Use 72 × 54 px previews in longer lists. For up to four results, give the photos more space. A single result uses the full content width.
 - Keep the region control and confidence threshold visible while scrolling. Region search occupies the list area and returns to the same scroll position when dismissed.
 
 ### Dialogs
@@ -342,7 +340,7 @@ Show groups in burst view and candidates in comparison. Mark the current thumbna
 
 ### Do:
 
-- **Do** use the Deep Gorge Blue (#1E3A5F) / Clear Sky Blue (#4A90E2) family exclusively for primary actions, active states, and selected indicators. Its rarity is its authority.
+- **Do** use the Deep Gorge Blue (#214C76) / Clear Sky Blue (#85BAF2) family exclusively for primary actions, active states, and selected indicators. Its rarity is its authority.
 - **Do** respond to every interaction within 120ms. The transition-fast token (120ms) is the ceiling for hover and focus feedback; 200ms for larger state changes.
 - Keep controls clear of the subject. Use the photo edge for file details and the filmstrip for navigation.
 - Give action buttons 80 ms of press feedback. Keep the photograph still when its selection changes.

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import type { GroupData, ImageMetadata } from '../../types';
 import type { ImageLoader } from '../../hooks/useImageLoader';
 import type { Review } from './useReview';
@@ -14,6 +14,7 @@ interface Props {
   view: Review;
   metadata: Map<string, ImageMetadata>;
   loader: ImageLoader;
+  actions?: ReactNode;
   onOverview: () => void;
   onView: () => void;
   viewing: boolean;
@@ -25,6 +26,7 @@ export function Filmstrip({
   metadata,
   loader,
   onOverview,
+  actions,
   onView,
   viewing,
 }: Props) {
@@ -79,14 +81,17 @@ export function Filmstrip({
   }, [idx, v.mode, count, range.stride, zoomed]);
   return (
     <nav className={s.nav} aria-label={v.compare ? '同组照片' : '连拍分组'}>
-      {v.compare ? (
-        <span className={s.position}>本组照片</span>
-      ) : (
-        <button className={s.position} onClick={onOverview}>
-          <Icon name="grid" />
-          总览
-        </button>
-      )}
+      <div className={s.position}>
+        {!v.compare ? (
+          <button title="分组总览" aria-label={v.wide ? '分组总览' : '总览'} onClick={onOverview}>
+            <Icon name="grid" />
+            {v.wide ? v.groupIndex + 1 + ' / ' + groups.length + ' 组' : '总览'}
+          </button>
+        ) : (
+          !v.wide && '本组照片'
+        )}
+        {actions}
+      </div>
       <div className={s.rail}>
         <button
           className={s.sq}

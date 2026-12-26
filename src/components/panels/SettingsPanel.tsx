@@ -76,58 +76,6 @@ function IconRefresh() {
   );
 }
 
-/** 分组参数图标：网格/聚类 */
-function IconGrouping() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 15 15" fill="none">
-      <rect
-        x="1.5"
-        y="1.5"
-        width="4.5"
-        height="4.5"
-        rx="1"
-        stroke="currentColor"
-        strokeWidth="1.2"
-      />
-      <rect x="9" y="1.5" width="4.5" height="4.5" rx="1" stroke="currentColor" strokeWidth="1.2" />
-      <rect x="1.5" y="9" width="4.5" height="4.5" rx="1" stroke="currentColor" strokeWidth="1.2" />
-      <rect x="9" y="9" width="4.5" height="4.5" rx="1" stroke="currentColor" strokeWidth="1.2" />
-    </svg>
-  );
-}
-
-/** 缓存图标：硬盘/存储 */
-function IconCache() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 15 15" fill="none">
-      <rect x="1.5" y="3" width="12" height="9" rx="1.5" stroke="currentColor" strokeWidth="1.2" />
-      <line x1="1.5" y1="9" x2="13.5" y2="9" stroke="currentColor" strokeWidth="1.2" />
-      <circle cx="10.5" cy="11" r="0.7" fill="currentColor" />
-    </svg>
-  );
-}
-
-/** 更新图标：下载箭头 */
-function IconUpdate() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 15 15" fill="none">
-      <path
-        d="M7.5 2v7M4.5 6l3 3 3-3"
-        stroke="currentColor"
-        strokeWidth="1.2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M2.5 10.5v1a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2v-1"
-        stroke="currentColor"
-        strokeWidth="1.2"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
-
 /** 关于图标：信息圆 */
 function IconAbout() {
   return (
@@ -139,25 +87,6 @@ function IconAbout() {
         strokeWidth="1.3"
         strokeLinecap="round"
       />
-    </svg>
-  );
-}
-
-/** 放大镜图标 */
-function IconLoupe() {
-  return (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 15 15"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.3"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <circle cx="6" cy="6" r="4" />
-      <line x1="9" y1="9" x2="13" y2="13" />
     </svg>
   );
 }
@@ -536,9 +465,6 @@ export function SettingsPanel({
               {/* ── 分组参数 ── */}
               <div className={cls.group}>
                 <div className={cls.groupHeader}>
-                  <span className={cls.groupIcon}>
-                    <IconGrouping />
-                  </span>
                   <span className={cls.groupTitle}>分组参数</span>
                   <span className={cls.groupHeaderMeta} role="status">
                     {feedback || '仅重新分组'}
@@ -576,7 +502,6 @@ export function SettingsPanel({
                   <span className={cls.sliderHint}>严格</span>
                 </div>
 
-                <div className={cls.separator} />
 
                 {/* 时间间隔 */}
                 <div className={cls.row}>
@@ -600,9 +525,6 @@ export function SettingsPanel({
               {/* ── 交互 ── */}
               <div className={cls.group}>
                 <div className={cls.groupHeader}>
-                  <span className={cls.groupIcon}>
-                    <IconLoupe />
-                  </span>
                   <span className={cls.groupTitle}>交互</span>
                 </div>
 
@@ -626,9 +548,6 @@ export function SettingsPanel({
               {/* ── 缓存管理 ── */}
               <div className={cls.group}>
                 <div className={cls.groupHeader}>
-                  <span className={cls.groupIcon}>
-                    <IconCache />
-                  </span>
                   <span className={cls.groupTitle}>缓存管理</span>
                   <button
                     className={cls.iconBtn}
@@ -663,7 +582,6 @@ export function SettingsPanel({
                   </>
                 )}
 
-                <div className={cls.separator} />
 
                 <div className={cls.actionsRow}>
                   <button
@@ -701,9 +619,6 @@ export function SettingsPanel({
               {/* ── 版本更新 ── */}
               <div className={cls.group}>
                 <div className={cls.groupHeader}>
-                  <span className={cls.groupIcon}>
-                    <IconUpdate />
-                  </span>
                   <span className={cls.groupTitle}>版本更新</span>
                   <span className={cls.groupHeaderMeta}>
                     {currentVersion ? `v${currentVersion}` : ''}

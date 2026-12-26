@@ -207,6 +207,9 @@ try {
   await wait(270);
   assert.equal(await current('left'), '0-0');
   assert.equal(await current('right'), '0-11');
+  const scores = page.getByRole('table', { name: '左侧固定参照与右侧候选评分' });
+  await scores.getByRole('rowheader', { name: '合焦' }).waitFor();
+  const scorePosition = await scores.boundingBox();
   await shot('comparison');
   // A trackpad scroll pans a pair, while a longer grid keeps native scrolling.
   const pairPoint = await pose();
@@ -231,6 +234,7 @@ try {
   assert.equal(await current('left'), '0-11');
   await key('ArrowRight');
   assert.equal(await current('right'), '0-1');
+  assert.deepEqual(await scores.boundingBox(), scorePosition);
   await key('Space');
   await count(1);
   await key('Escape');
@@ -438,7 +442,20 @@ try {
     });
   }
   await speciesRow.click();
-  await page.locator('section').getByText('DSC_2-1.NEF', { exact: true }).waitFor();
+  await page
+    .locator('[data-frame="2-1"] [data-current="true"]')
+    .getByText('DSC_2-1.NEF', { exact: true })
+    .waitFor();
+  await button('查看鸟种统计，普通翠鸟').click();
+  await page.getByRole('button', { name: /普通翠鸟，2 张，已选 0 张/ }).waitFor();
+  await key('Escape');
+  await wait(270);
+  await key('Space');
+  await button('查看鸟种统计，普通翠鸟').click();
+  await page.getByRole('button', { name: /普通翠鸟，2 张，已选 1 张/ }).waitFor();
+  await key('Escape');
+  await wait(270);
+  await key('Control+z');
   await count(2);
   await button('分组总览').click();
   await page
@@ -569,6 +586,10 @@ try {
   await page.locator('[data-eye-state=unavailable]').waitFor();
   assert.equal(await finder.count(), 0);
   assert.equal(await page.evaluate(() => window.qa.eyeCalls.length), 1);
+  await key('c');
+  await scores.getByRole('rowheader', { name: '合焦' }).waitFor();
+  assert.equal(await scores.getByRole('rowheader', { name: '眼周' }).count(), 0);
+  await key('Escape');
   await button('定位放大').click();
   await photo('0-0').click();
   await finder.waitFor();

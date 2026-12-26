@@ -18,6 +18,7 @@ export interface SpeciesAggregateResult {
   species: SpeciesStat[];
   /** 未识别图片数（有检测框但无 >= 85% 置信度物种） */
   unidentifiedCount: number;
+  unidentifiedSelectedCount: number;
   firstUnidentifiedHash?: string;
   /** 有检测结果的图片总数 */
   detectedImageCount: number;
@@ -37,9 +38,11 @@ export interface SpeciesAggregateResult {
 export function aggregateSpecies(
   metadataMap: Map<string, ImageMetadata>,
   hashes: Iterable<string> = metadataMap.keys(),
+  selected?: ReadonlySet<string>,
 ): SpeciesAggregateResult {
   const byName = new Map<string, SpeciesStat>();
   let unidentifiedCount = 0;
+  let unidentifiedSelectedCount = 0;
   let firstUnidentifiedHash: string | undefined;
   let detectedImageCount = 0;
   let pending = false;
@@ -65,14 +68,18 @@ export function aggregateSpecies(
       }
     }
 
+    const picked = selected?.has(hash) ? 1 : 0;
     if (identified.size === 0) {
       unidentifiedCount++;
+      unidentifiedSelectedCount += picked;
       firstUnidentifiedHash ??= hash;
     } else {
       for (const name of identified) {
         const item = byName.get(name);
-        if (item) item.count++;
-        else byName.set(name, { name, count: 1, firstHash: hash });
+        if (item) {
+          item.count++;
+          item.selectedCount += picked;
+        } else byName.set(name, { name, count: 1, selectedCount: picked, firstHash: hash });
       }
     }
   }
@@ -82,6 +89,7 @@ export function aggregateSpecies(
   return {
     species,
     unidentifiedCount,
+    unidentifiedSelectedCount,
     firstUnidentifiedHash,
     detectedImageCount,
     speciesCount: species.length,

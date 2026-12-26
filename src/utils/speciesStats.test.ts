@@ -23,14 +23,19 @@ describe('鸟种统计', () => {
       ['low', photo(box('大山雀', 0.84), box('戴胜', 0.3))],
       ['empty', photo()],
     ]);
-    const stats = aggregateSpecies(metadata, ['empty', 'low', 'early', 'late']);
+    const stats = aggregateSpecies(
+      metadata,
+      ['empty', 'low', 'early', 'late'],
+      new Set(['early', 'low', 'empty']),
+    );
     expect(stats.species).toEqual([
-      { name: '大山雀', count: 2, firstHash: 'early' },
-      { name: '白头鹎', count: 1, firstHash: 'early' },
+      { name: '大山雀', count: 2, selectedCount: 1, firstHash: 'early' },
+      { name: '白头鹎', count: 1, selectedCount: 1, firstHash: 'early' },
     ]);
     expect(stats.speciesCount).toBe(2);
     expect(stats.detectedImageCount).toBe(3);
     expect(stats.unidentifiedCount).toBe(1);
+    expect(stats.unidentifiedSelectedCount).toBe(1);
     expect(stats.firstUnidentifiedHash).toBe('low');
     expect(stats.pending).toBe(false);
   });
@@ -50,7 +55,9 @@ describe('鸟种统计', () => {
     metadata.set('1', bird);
     const updated = aggregateSpecies(metadata);
     expect(updated.pending).toBe(false);
-    expect(updated.species).toEqual([{ name: '普通翠鸟', count: 2, firstHash: '1' }]);
+    expect(updated.species).toEqual([
+      { name: '普通翠鸟', count: 2, selectedCount: 0, firstHash: '1' },
+    ]);
     expect(updated.unidentifiedCount).toBe(0);
   });
 });

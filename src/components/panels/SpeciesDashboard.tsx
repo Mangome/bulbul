@@ -5,6 +5,7 @@ import { useFocusScope } from '../../hooks/useFocusScope';
 import type { ImageLoader } from '../../hooks/useImageLoader';
 import { reclassify } from '../../services/processService';
 import { useAppStore } from '../../stores/useAppStore';
+import { useSelectionStore } from '../../stores/useSelectionStore';
 import { useGeoStore } from '../../stores/useGeoStore';
 import type { ImageMetadata, SpeciesStat } from '../../types';
 import { DURATION, EASE, prefersReducedMotion } from '../../utils/motionTokens';
@@ -169,13 +170,14 @@ export function SpeciesDashboard({
   loader,
 }: SpeciesDashboardProps) {
   const groups = useAppStore((s) => s.groups);
+  const selected = useSelectionStore((s) => (open ? s.selectedHashes : undefined));
   const hashes = useMemo(
     () => (open && groups.length ? groups.flatMap((g) => g.pictureHashes) : undefined),
     [open, groups],
   );
   const stats = useMemo(
-    () => (open ? aggregateSpecies(metadataMap, hashes) : null),
-    [open, metadataMap, hashes],
+    () => (open ? aggregateSpecies(metadataMap, hashes, selected) : null),
+    [open, metadataMap, hashes, selected],
   );
 
   const reduced = prefersReducedMotion();
@@ -193,11 +195,11 @@ export function SpeciesDashboard({
         {
           name: UNIDENTIFIED_KEY,
           count: stats.unidentifiedCount,
+          selectedCount: stats.unidentifiedSelectedCount,
           firstHash: stats.firstUnidentifiedHash,
         },
       ]
     : (stats?.species ?? []);
-  const maxCount = Math.max(stats?.species[0]?.count ?? 0, stats?.unidentifiedCount ?? 0);
 
   useEffect(() => {
     if (!open) {
@@ -236,28 +238,31 @@ export function SpeciesDashboard({
     }
   }
 
-  function row({ name, count, firstHash: hash }: SpeciesStat) {
+  function row({ name, count, selectedCount, firstHash: hash }: SpeciesStat) {
     return (
       <button
         key={name}
         className={cls.row}
         data-unidentified={name === UNIDENTIFIED_KEY || undefined}
         title="定位首张照片"
-        aria-label={name + '，' + count + ' 张，定位首张照片'}
+        aria-label={name + '，' + count + ' 张，已选 ' + selectedCount + ' 张，定位首张照片'}
         onClick={() => onJump(hash)}
       >
         <BirdThumbnail loader={loader} hash={hash} name={name} meta={metadataMap.get(hash)!} />
         <span className={cls.details}>
           <span className={cls.name}>{name}</span>
-          <span className={cls.count}>
-            {count}
-            <small>张</small>
+          <span className={cls.kept}>
+            {selectedCount ? (
+              <>
+                <Icon name="check" />
+                {selectedCount}
+              </>
+            ) : (
+              '–'
+            )}
           </span>
-          <span className={cls.track} aria-hidden="true">
-            <span style={{ width: (count / maxCount) * 100 + '%' }} />
-          </span>
+          <span className={cls.count}>{count}</span>
         </span>
-        <Icon name="next" />
       </button>
     );
   }
@@ -334,6 +339,13 @@ export function SpeciesDashboard({
               hidden={choosing}
               data-few={(!pending && rows.length <= 4) || undefined}
             >
+              {rows.length > 0 && (
+                <div className={cls.columns} aria-hidden="true">
+                  <span>鸟种</span>
+                  <span>已选</span>
+                  <span>总数</span>
+                </div>
+              )}
               {rows.length ? (
                 rows.map(row)
               ) : (

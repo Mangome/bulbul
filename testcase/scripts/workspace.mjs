@@ -266,9 +266,14 @@ async function local(root, legacy) {
     });
     await page.locator('[data-photo="4-29"]').waitFor();
     const scrollBefore = await page.locator('[data-viewport]').evaluate((el) => el.scrollTop);
+    assert.ok(scrollBefore > 0);
     await key(page, 'c');
+    await page.locator('[data-side="right"]').waitFor();
+    await page.waitForTimeout(250);
     await key(page, 'Escape');
     await page.locator('[data-photo="4-29"]').waitFor();
+    // Check the settled layout as well as the first frame after leaving comparison.
+    await page.waitForTimeout(250);
     assert.equal(
       await page.locator('[data-viewport]').evaluate((el) => el.scrollTop),
       scrollBefore,

@@ -3,11 +3,29 @@ import type { GroupData, ImageMetadata } from '../../types';
 import { useAppStore } from '../../stores/useAppStore';
 import { useCanvasStore } from '../../stores/useCanvasStore';
 import { useSelectionStore } from '../../stores/useSelectionStore';
-import { candidate, clamp, grid, ratio } from './geometry';
+import {
+  candidate,
+  clamp,
+  comparisonHeader,
+  FRAME_CAPTION,
+  GRID_GAP,
+  grid,
+  PAIR_CAPTION,
+  REVIEW_CAPTION,
+  ratio,
+} from './geometry';
 import { useLens } from './useLens';
 import { useAutoEyeAlignment, useBirdEyes } from './useBirdEyes';
 
 export type Mode = 'grid' | 'compare' | 'review' | 'single';
+
+function viewportSize(el: HTMLDivElement) {
+  const { paddingLeft, paddingTop } = getComputedStyle(el);
+  return {
+    width: Math.max(1, el.clientWidth - 2 * parseFloat(paddingLeft)),
+    height: Math.max(1, el.clientHeight - 2 * parseFloat(paddingTop)),
+  };
+}
 
 function indexPhotos(groups: GroupData[]) {
   const photos = new Map<string, { groupIndex: number; name: string }>();
@@ -27,7 +45,7 @@ export function useReview(
 ) {
   const root = useRef<HTMLDivElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
-  const [bounds, setBounds] = useState({ width: 1, height: 1 });
+  const [bounds, setBounds] = useState({ width: 1, height: 1, wide: false, tall: false });
   const [scroll, setScroll] = useState(0);
   const [mode, renderMode] = useState<Mode>('grid');
   const origin = useRef<Map<string, DOMRect>>();
@@ -82,13 +100,22 @@ export function useReview(
     [mode, picked, compare, active, other, hashes],
   );
   const focus = mode === 'review' ? review : compare ? other : active;
-  const { points: eyes, pending, unavailable, best: bestEye } = useBirdEyes(
-    hashes, metadata, active, focus, revision, mode !== 'review',
-  );
+  const {
+    points: eyes,
+    pending,
+    unavailable,
+    best: bestEye,
+  } = useBirdEyes(hashes, metadata, active, focus, revision, mode !== 'review');
   const zoom = useLens(root, hashes, metadata, eyes, disabled || mode === 'review');
   const eyeCount = frames.filter((hash) => eyes.has(hash)).length;
   const searching = frames.some((hash) => pending.has(hash));
-  const eyeState = eyeCount ? 'ready' : unavailable ? 'unavailable' : searching ? 'searching' : 'missing';
+  const eyeState = eyeCount
+    ? 'ready'
+    : unavailable
+      ? 'unavailable'
+      : searching
+        ? 'searching'
+        : 'missing';
   const eyeTitle = {
     ready: `对齐鸟眼 (E) · 已定位 ${eyeCount}/${frames.length} 张${searching ? '，其余识别中' : ''}`,
     unavailable: '鸟眼模型不可用，请安装模型后重启，可按 Z 手动放大',
@@ -96,11 +123,31 @@ export function useReview(
     missing: '未识别到可靠鸟眼，仅支持单鸟照片，可按 Z 手动放大',
   }[eyeState];
   const cancelAuto = useAutoEyeAlignment(
-    hashes, revision, options.autoAlignEyes, disabled,
+    hashes,
+    revision,
+    options.autoAlignEyes,
+    disabled,
     mode === 'review' || zoom.aiming || zoom.lens.scale > 1,
     eyeCount > 0 && !searching,
     zoom.alignEyes,
   );
+  const captions = mode === 'grid' && bounds.wide && bounds.tall && hashes.length <= 6;
+  const pairHeader = useMemo(
+    () =>
+      compare && bounds.wide
+        ? comparisonHeader(hashes, metadata, bounds.width, bounds.height)
+        : null,
+    [compare, hashes, metadata, bounds],
+  );
+  const caption = compare
+    ? pairHeader
+      ? PAIR_CAPTION
+      : 34
+    : mode === 'review'
+      ? REVIEW_CAPTION
+      : captions
+        ? FRAME_CAPTION
+        : 0;
   const allowSplit =
     mode === 'grid' &&
     frames.length === 3 &&
@@ -110,10 +157,16 @@ export function useReview(
     zoom.lens.scale > 1;
   const layout = useMemo(() => {
     if (allowSplit) {
-      const row = grid(frames, metadata, bounds.width, (bounds.height - 8) / 2, false);
+      const row = grid(
+        frames,
+        metadata,
+        bounds.width,
+        (bounds.height - GRID_GAP - caption) / 2,
+        false,
+      );
       if (row.cols === frames.length) {
         for (const tile of row.tiles)
-          tile.y = Math.max(0, (bounds.height - 2 * tile.height - 8) / 2);
+          tile.y = Math.max(0, (bounds.height - 2 * tile.height - GRID_GAP - caption) / 2);
         return { ...row, height: bounds.height, split: true };
       }
     }
@@ -124,25 +177,29 @@ export function useReview(
       bounds.height,
       compare,
       detail && mode !== 'single',
-      compare ? 34 : mode === 'review' ? 32 : 0,
+      caption,
     );
     return { ...normal, split: false };
-  }, [frames, metadata, bounds, compare, detail, mode, allowSplit]);
+  }, [frames, metadata, bounds, compare, detail, mode, allowSplit, caption]);
   const split = layout.split;
 
   useLayoutEffect(() => {
     const el = viewport.current!;
     const resize = () => {
-      const { paddingLeft, paddingTop } = getComputedStyle(el);
-      const width = Math.max(1, el.clientWidth - 2 * parseFloat(paddingLeft));
-      const height = Math.max(1, el.clientHeight - 2 * parseFloat(paddingTop));
+      const { width, height } = viewportSize(el);
+      // 断点取工作区尺寸，避免隐藏信息栏后视口变高导致布局来回切换。
+      const wide = root.current!.clientWidth >= 960;
+      const tall = root.current!.clientHeight >= 620;
       setBounds((prev) =>
-        prev.width === width && prev.height === height ? prev : { width, height },
+        prev.width === width && prev.height === height && prev.wide === wide && prev.tall === tall
+          ? prev
+          : { width, height, wide, tall },
       );
     };
     resize();
     const observer = new ResizeObserver(resize);
     observer.observe(el);
+    observer.observe(root.current!);
     return () => observer.disconnect();
   }, []);
 
@@ -167,17 +224,23 @@ export function useReview(
     const el = viewport.current!;
     const tile = layout.tiles.find((t) => t.hash === focus);
     if (pendingScroll.current != null) {
+      // 对比和连拍的工具栏高度不同。先按返回后的尺寸排版，再消费保存的滚动位置。
+      const size = viewportSize(el);
+      if (size.width !== bounds.width || size.height !== bounds.height) {
+        setBounds({ ...bounds, ...size });
+        return;
+      }
       el.scrollTop = pendingScroll.current;
       pendingScroll.current = undefined;
     } else if (tile && !compare) {
-      const bottom = tile.y + tile.height + (mode === 'review' ? 32 : 0);
+      const bottom = tile.y + tile.height + caption;
       if (tile.y < el.scrollTop) el.scrollTop = tile.y;
       else if (bottom > el.scrollTop + bounds.height) el.scrollTop = bottom - bounds.height;
     }
     setScroll(el.scrollTop);
   }
   // Manual scroll and score updates never move the keyboard cursor.
-  useLayoutEffect(reveal, [mode, group, focus, bounds, detail, split]);
+  useLayoutEffect(reveal, [mode, group, focus, bounds, detail, split, caption]);
 
   function locate(hash: string) {
     if (!photos.has(hash)) return;
@@ -276,9 +339,10 @@ export function useReview(
     if (!focus) return;
     zoom.forgetPointer();
     if (compare) {
-      const next = candidates[
-        (candidates.indexOf(focus) + Math.sign(direction) + candidates.length) % candidates.length
-      ];
+      const next =
+        candidates[
+          (candidates.indexOf(focus) + Math.sign(direction) + candidates.length) % candidates.length
+        ];
       zoom.enterFrame(next);
       setRight(next);
     } else {
@@ -314,6 +378,9 @@ export function useReview(
     groupIndex,
     hashes,
     layout,
+    wide: bounds.wide,
+    captions,
+    pairHeader,
     scroll,
     photos,
     selection,
