@@ -1,5 +1,7 @@
 """Publish a verified GitHub Release to COS without changing its signed bundles."""
 
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -117,23 +119,59 @@ def already_uploaded(url, size, digest):
         return False
 
 
+@contextmanager
+def report_progress(client, key, started, status):
+    stop = threading.Event()
+
+    def report():
+        while not stop.wait(30):
+            print(f"Upload {key} elapsed={time.monotonic() - started:.0f}s {status()} "
+                  f"sdk_retries_total={client.get_retry_exe_times()}", flush=True)
+
+    monitor = threading.Thread(target=report, daemon=True)
+    monitor.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        monitor.join()
+
+
+def can_resume(client, bucket, key):
+    # Probe only the exact object the SDK would list. Other errors must stay visible.
+    try:
+        client.list_multipart_uploads(Bucket=bucket, Prefix=key, MaxUploads=1)
+    except Exception as error:
+        if (getattr(error, "get_status_code", lambda: None)() != 403
+                or error.get_error_code() != "AccessDenied"):
+            raise
+        print("::warning::COS denied ListMultipartUploads. Uploading whole files in parallel "
+              "with PutObject. Only completed files can be reused.", flush=True)
+        return False
+    return True
+
+
 def upload_asset(client, bucket, key, path, url, threads):
     size = path.stat().st_size
     started = time.monotonic()
-    if size <= PART_MIB * 1024 * 1024:
-        print(f"PUT start {key} bytes={size}", flush=True)
-        with path.open("rb") as body:
-            result = client.put_object(Bucket=bucket, Key=key, Body=body, EnableMD5=True,
-                                       CacheControl=ASSET_CACHE)
-    else:
+    large = size > PART_MIB * 1024 * 1024
+    metadata = {}
+    if large:
         digest = sha256(path)
         if already_uploaded(url, size, digest):
             print(f"Reuse {key} bytes={size} sha256={digest}", flush=True)
             return
+        metadata["x-cos-meta-sha256"] = digest
 
+    if not large or threads is None:
+        print(f"PUT start {key} bytes={size}", flush=True)
+        with path.open("rb") as body:
+            with report_progress(client, key, started, lambda: f"file_position={body.tell()}/{size}"):
+                result = client.put_object(Bucket=bucket, Key=key, Body=body, EnableMD5=True,
+                                           CacheControl=ASSET_CACHE, Metadata=metadata)
+    else:
         # The SDK includes parts reused after checking their size and MD5 in this count.
         confirmed = 0
-        stop = threading.Event()
 
         def progress(done, total):
             nonlocal confirmed
@@ -141,26 +179,15 @@ def upload_asset(client, bucket, key, path, url, threads):
             if done == total:
                 print(f"All parts ready {key} bytes={done}, completing upload", flush=True)
 
-        def report():
-            while not stop.wait(30):
-                print(f"Multipart {key} elapsed={time.monotonic() - started:.0f}s "
-                      f"confirmed_or_reused={confirmed}/{size} "
-                      f"sdk_retries_total={client.get_retry_exe_times()}", flush=True)
-
         print(f"Multipart start {key} bytes={size} part_mib={PART_MIB} threads={threads}", flush=True)
-        monitor = threading.Thread(target=report, daemon=True)
-        monitor.start()
-        try:
+        with report_progress(client, key, started, lambda: f"confirmed_or_reused={confirmed}/{size}"):
             result = client.upload_file(
                 Bucket=bucket, Key=key, LocalFilePath=str(path), PartSize=PART_MIB,
                 MAXThread=threads, EnableMD5=True, progress_callback=progress,
-                CacheControl=ASSET_CACHE, Metadata={"x-cos-meta-sha256": digest},
+                CacheControl=ASSET_CACHE, Metadata=metadata,
             )
             if not result.get("ETag"):
                 raise ValueError(f"Missing multipart completion ETag: {key}")
-        finally:
-            stop.set()
-            monitor.join()
     print(f"PUT accepted {key} elapsed={time.monotonic() - started:.1f}s "
           f"request_id={result.get('x-cos-request-id', 'unknown')}", flush=True)
 
@@ -168,13 +195,29 @@ def upload_asset(client, bucket, key, path, url, threads):
 def mirror(client, bucket, region, base_url, release, folder, github_endpoint, threads):
     files, aliases, manifest = prepare(release, folder, base_url)
     prefix = f"releases/{release['tag_name']}"
-    # Check signed write and anonymous read with an actual small release asset first.
-    for path in sorted(files, key=lambda item: item.suffix != ".sig"):
+
+    def upload_and_verify(path, part_threads=None):
         key = f"{prefix}/{path.name}"
-        upload_asset(client, bucket, key, path, f"{base_url}/{key}", threads)
+        upload_asset(client, bucket, key, path, f"{base_url}/{key}", part_threads)
         print(f"Public GET start {key}", flush=True)
         check_public(f"{base_url}/{key}", path.stat().st_size)
         print(f"Public GET verified {key}", flush=True)
+
+    # Check signed write and anonymous read with actual small release assets first.
+    bundles = []
+    for path in files:
+        if path.suffix == ".sig":
+            upload_and_verify(path)
+        else:
+            bundles.append(path)
+
+    if can_resume(client, bucket, f"{prefix}/{bundles[0].name}"):
+        for path in bundles:
+            upload_and_verify(path, threads)
+    else:
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            # Consume the results so any failed upload or public read blocks publication.
+            list(pool.map(upload_and_verify, bundles))
 
     # A new release may have superseded this run during a long upload.
     verify_github_manifest(folder, github_endpoint)

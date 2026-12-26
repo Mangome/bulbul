@@ -2,11 +2,12 @@ import hashlib
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Barrier
 import unittest
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
-from mirror_release import main, mirror, upload_asset, validate_assets, verify_github_manifest
+from mirror_release import can_resume, main, mirror, upload_asset, validate_assets, verify_github_manifest
 
 
 BASE = "https://downloads.example.com"
@@ -125,6 +126,44 @@ class MirrorTests(unittest.TestCase):
                 response.headers = {"Content-Length": str(size), "x-cos-meta-sha256": sha}
                 upload_asset(self.client, "bucket", WIN, path, f"{BASE}/{WIN}", 16)
                 self.assertEqual(self.client.upload_file.call_count, expected)
+
+    @patch("mirror_release.check_public")
+    @patch("mirror_release.already_uploaded", return_value=False)
+    def test_list_denied_uploads_whole_files_in_parallel_and_propagates_failure(self, reuse, check):
+        denied = Exception("denied")
+        denied.get_status_code = lambda: 403
+        denied.get_error_code = lambda: "AccessDenied"
+        self.client.list_multipart_uploads.side_effect = denied
+        self.release["assets"] = [a for a in self.release["assets"] if a["name"].endswith(".sig")]
+        data = b"x" * (1024 * 1024 + 1)
+        for name in (WIN, MAC, DMG):
+            self.asset(name, data)
+        started = Barrier(3, timeout=5)
+
+        def put(Key, Body, Metadata, **kwargs):
+            if not Key.endswith(".sig"):
+                self.assertEqual(Metadata["x-cos-meta-sha256"], hashlib.sha256(data).hexdigest())
+                started.wait()
+                if Key.endswith(".dmg"):
+                    raise OSError("interrupted")
+            return {}
+
+        self.client.put_object.side_effect = put
+        with self.assertRaisesRegex(OSError, "interrupted"):
+            self.publish()
+        self.client.upload_file.assert_not_called()
+        self.client.copy_object.assert_not_called()
+        self.assertEqual(self.client.put_object.call_count, 5)
+        self.assertEqual(check.call_count, 4)
+
+    def test_list_error_is_not_mistaken_for_missing_permission(self):
+        for status, code in [(403, "SignatureDoesNotMatch"), (503, "SlowDown")]:
+            error = Exception(code)
+            error.get_status_code = lambda: status
+            error.get_error_code = lambda: code
+            self.client.list_multipart_uploads.side_effect = error
+            with self.assertRaisesRegex(Exception, code):
+                can_resume(self.client, "bucket", "key")
 
     @patch("mirror_release.check_public")
     @patch("mirror_release.already_uploaded", return_value=False)
