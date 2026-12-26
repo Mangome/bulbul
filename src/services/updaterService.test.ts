@@ -100,6 +100,23 @@ describe('updaterService', () => {
     await expect(downloadAndInstallUpdate()).rejects.toThrow('当前没有可安装的更新，请先检查更新。');
   });
 
+  it('discards the previous installer when the manifest is no longer available', async () => {
+    const previous = createMockUpdate();
+    mockCheck.mockResolvedValueOnce(previous as never).mockRejectedValueOnce(new Error('404'));
+    await checkForUpdate();
+    await expect(checkForUpdate()).rejects.toThrow('404');
+    expect(previous.close).toHaveBeenCalledOnce();
+    await expect(downloadAndInstallUpdate()).rejects.toThrow('当前没有可安装的更新');
+    expect(previous.downloadAndInstall).not.toHaveBeenCalled();
+  });
+
+  it('shares the active check between startup and manual checks', async () => {
+    mockCheck.mockResolvedValueOnce(null);
+    const [startup, manual] = await Promise.all([checkForUpdate(), checkForUpdate()]);
+    expect(mockCheck).toHaveBeenCalledOnce();
+    expect(startup).toEqual(manual);
+  });
+
   it('downloadAndInstallUpdate should forward progress and relaunch app', async () => {
     const update = createMockUpdate({
       downloadAndInstall: vi.fn().mockImplementation(async (callback?: (event: unknown) => void) => {

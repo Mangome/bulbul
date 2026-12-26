@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from mirror_release import mirror
+from mirror_release import main, mirror, validate_assets, verify_github_manifest
 
 
 BASE = "https://downloads.example.com"
@@ -88,6 +88,36 @@ class MirrorTests(unittest.TestCase):
     def test_draft(self):
         self.release["draft"] = True
         self.assert_rejected("published stable")
+
+    def test_draft_verification_never_publishes(self):
+        self.release["draft"] = True
+        self.asset("latest.json", json.dumps(self.manifest).encode())
+        raw = self.folder / "release.json"
+        raw.write_text(json.dumps(self.release), encoding="utf8")
+        args = ["mirror_release.py", "--verify-draft", str(raw), str(self.folder), "v0.7.16"]
+        with patch("sys.argv", args):
+            main()
+        with patch("sys.argv", args[:-1] + ["v0.8.0"]):
+            with self.assertRaisesRegex(ValueError, "matching stable"):
+                main()
+        self.client.put_object.assert_not_called()
+
+    def test_manual_installers_alone_are_not_an_update(self):
+        self.release["assets"] = [a for a in self.release["assets"] if a["name"] in (WIN, DMG)]
+        with self.assertRaisesRegex(ValueError, "latest.json"):
+            validate_assets(self.release, self.folder)
+
+    @patch("mirror_release.urlopen")
+    def test_public_github_channel_must_match_verified_manifest(self, urlopen):
+        self.asset("latest.json", json.dumps(self.manifest).encode())
+        response = urlopen.return_value.__enter__.return_value
+        response.status = 200
+        response.read.return_value = (self.folder / "latest.json").read_bytes()
+        verify_github_manifest(self.folder, "https://example.com/latest.json")
+        for status, raw in [(404, b""), (200, b"stale")]:
+            response.status, response.read.return_value = status, raw
+            with self.assertRaisesRegex(ValueError, "differs"):
+                verify_github_manifest(self.folder, "https://example.com/latest.json")
 
     def test_prerelease(self):
         self.release["prerelease"] = True

@@ -14,16 +14,20 @@ use chrono::NaiveDateTime;
 use tauri::{Emitter, Manager};
 use tokio::sync::Semaphore;
 
-use crate::core::bird_classification;
+use crate::core::bird_classification::{self, ClassifiedFrame};
 use crate::core::bird_detection;
+#[cfg(test)]
 use crate::core::bird_detection::DetectionBox;
 use crate::core::focus_score;
 use crate::core::focus_score::FocusScoringMethod;
+use crate::core::geo_filter;
 use crate::core::grouping::{self, ImageInfoWithPhash};
 use crate::core::phash;
 use crate::core::raw_parser;
 use crate::core::raw_processor::{self, ProcessResult};
-use crate::models::directory_cache::{DirectoryGroupCache, FileFingerprint, ImageResultCache};
+use crate::models::directory_cache::{
+    DirectoryGroupCache, FileFingerprint, ImageResultCache, SpeciesContext,
+};
 use crate::models::{
     DetectionCacheEntry, GroupResult, PerformanceMetrics, ProcessingProgress, ProcessingState,
 };
@@ -67,7 +71,9 @@ fn commit_scan(live: &Mutex<SessionState>, staged: Mutex<SessionState>) -> Resul
     let next = staged.into_inner().map_err(|e| e.to_string())?;
     let mut current = live.lock().map_err(|e| e.to_string())?;
     if next.cancel_flag.load(Ordering::Acquire)
-        || !current.pending_scan.ptr_eq(&Arc::downgrade(&next.cancel_flag))
+        || !current
+            .pending_scan
+            .ptr_eq(&Arc::downgrade(&next.cancel_flag))
     {
         return Err("已取消处理".into());
     }
@@ -94,9 +100,12 @@ pub async fn process_folder(
     max_lat: Option<f64>,
     min_lng: Option<f64>,
     max_lng: Option<f64>,
+    china_prior: Option<bool>,
     force_refresh: Option<bool>,
 ) -> Result<GroupResult, String> {
     let pipeline_start = Instant::now();
+    let bbox = bird_classification::region((min_lat, max_lat, min_lng, max_lng));
+    let species_context = SpeciesContext::new(bbox, china_prior.unwrap_or(false));
 
     let live = Arc::clone(&state);
     let state = begin_scan(&live, &folder_path)?;
@@ -109,10 +118,10 @@ pub async fn process_folder(
 
     let scan_start = Instant::now();
     log::info!("[process_folder] 开始扫描: folder_path={}", folder_path);
-    let nef_files = scan_image_files_internal(Path::new(&folder_path)).map_err(|e| e.to_string())?;
+    let nef_files =
+        scan_image_files_internal(Path::new(&folder_path)).map_err(|e| e.to_string())?;
     let total = nef_files.len();
     let scan_time_ms = scan_start.elapsed().as_secs_f64() * 1000.0;
-
 
     println!("[process_folder] 扫描到 {} 个图片文件", total);
 
@@ -188,13 +197,17 @@ pub async fn process_folder(
             // 逐个验证图片缓存
             let mut valid_cached: Vec<ImageResultCache> = Vec::new();
             let mut all_hit = true;
+            let mut needs_classification = false;
 
             for (_, hash, fingerprint) in &file_entries {
-                if let Some(image_cache) = result_cache::load_image_result(&cache_dir, hash).await {
+                if let Some(mut image_cache) =
+                    result_cache::load_image_result(&cache_dir, hash).await
+                {
                     // 比较指纹：mtime 和 size 均需匹配
                     if (image_cache.fingerprint.modified - fingerprint.modified).abs() < 1.0
                         && image_cache.fingerprint.size == fingerprint.size
                     {
+                        needs_classification |= image_cache.invalidate_species(species_context);
                         valid_cached.push(image_cache);
                     } else {
                         all_hit = false;
@@ -204,7 +217,10 @@ pub async fn process_folder(
                 }
             }
 
-            if all_hit && valid_cached.len() == file_entries.len() {
+            if all_hit
+                && valid_cached.len() == file_entries.len()
+                && group_cache.file_hashes.len() == file_entries.len()
+            {
                 // ── 全部命中：恢复 SessionState，返回缓存结果 ──
                 println!("[process_folder] 缓存全部命中，跳过流水线");
 
@@ -226,7 +242,8 @@ pub async fn process_folder(
                             .into_iter()
                             .filter_map(|(hash, medium_path)| {
                                 let data = std::fs::read(&medium_path).ok()?;
-                                let histogram = crate::core::raw_processor::compute_histogram(&data);
+                                let histogram =
+                                    crate::core::raw_processor::compute_histogram(&data);
                                 Some((hash, histogram.r, histogram.g, histogram.b))
                             })
                             .collect();
@@ -245,11 +262,13 @@ pub async fn process_folder(
                     }
 
                     // 同步到 valid_cached（用于后续 result_cache 写入）
-                    let hist_map: std::collections::HashMap<String, (&Vec<u32>, &Vec<u32>, &Vec<u32>)> =
-                        histogram_results
-                            .iter()
-                            .map(|(h, r, g, b)| (h.clone(), (r, g, b)))
-                            .collect();
+                    let hist_map: std::collections::HashMap<
+                        String,
+                        (&Vec<u32>, &Vec<u32>, &Vec<u32>),
+                    > = histogram_results
+                        .iter()
+                        .map(|(h, r, g, b)| (h.clone(), (r, g, b)))
+                        .collect();
                     for irc in &mut valid_cached {
                         if let Some((r, g, b)) = hist_map.get(&irc.hash) {
                             irc.metadata.histogram_r = (*r).clone();
@@ -285,7 +304,7 @@ pub async fn process_folder(
                     .iter()
                     .any(|r| r.metadata.focus_score_method.is_none());
 
-                if needs_focus_scoring {
+                if needs_focus_scoring || needs_classification {
                     let results: Vec<ProcessResult> = valid_cached
                         .iter()
                         .map(|irc| ProcessResult {
@@ -298,30 +317,18 @@ pub async fn process_folder(
                         })
                         .collect();
 
-                    let bbox = match (min_lat, max_lat, min_lng, max_lng) {
-                        (Some(minla), Some(maxla), Some(minln), Some(maxln))
-                            if minla != 0.0 || maxla != 0.0 || minln != 0.0 || maxln != 0.0 =>
-                        {
-                            Some((minla, maxla, minln, maxln))
-                        }
-                        _ => bird_classification::DEFAULT_BBOX,
-                    };
-
                     let app_clone = app.clone();
                     let group_result_clone = group_result.clone();
                     let state_arc = Arc::clone(&live);
-                    let focus_start = Instant::now();
 
                     tokio::spawn(async move {
                         if let Err(e) = compute_focus_scores_background(
                             &app_clone,
                             &results,
-                            results.len(),
-                            &focus_start,
                             &group_result_clone,
                             state_arc,
                             generation,
-                            bbox,
+                            species_context,
                         )
                         .await
                         {
@@ -443,7 +450,11 @@ pub async fn process_folder(
 
     while let Some(join_result) = join_set.join_next().await {
         match join_result {
-            Ok((file_path, Ok(result))) => {
+            Ok((file_path, Ok(mut result))) => {
+                // 仅复用通过文件指纹验证的检测。预览缓存也可能携带上次的分析数据。
+                result.metadata.focus_score = None;
+                result.metadata.focus_score_method = None;
+                result.metadata.detection_bboxes.clear();
                 processed += 1;
                 let filename = file_path
                     .file_name()
@@ -822,35 +833,11 @@ pub async fn process_folder(
     // ═══════════════════════════════════════════════════════
     // 异步阶段 6: FocusScoring — 后台计算合焦程度
     // ═══════════════════════════════════════════════════════
-    // 解析边界框：用户选择省份 > 默认中国中心
-    let bbox = match (min_lat, max_lat, min_lng, max_lng) {
-        (Some(minla), Some(maxla), Some(minln), Some(maxln))
-            if minla != 0.0 || maxla != 0.0 || minln != 0.0 || maxln != 0.0 =>
-        {
-            log::info!(
-                "使用用户选择的省份边界框: ({:.1}~{:.1}°N, {:.1}~{:.1}°E)",
-                minla, maxla, minln, maxln
-            );
-            Some((minla, maxla, minln, maxln))
-        }
-        _ => {
-            log::info!(
-                "使用默认边界框: ({:.1}~{:.1}°N, {:.1}~{:.1}°E)",
-                bird_classification::DEFAULT_BBOX.unwrap().0,
-                bird_classification::DEFAULT_BBOX.unwrap().1,
-                bird_classification::DEFAULT_BBOX.unwrap().2,
-                bird_classification::DEFAULT_BBOX.unwrap().3,
-            );
-            bird_classification::DEFAULT_BBOX
-        }
-    };
-
     // 启动后台任务，不阻塞主流程返回
     {
         let app = app.clone();
         let results = results.clone();
         let group_result_clone = group_result.clone();
-        let pipeline_start = Instant::now(); // 重置计时器用于 FocusScoring 阶段
 
         let state_arc = Arc::clone(&live);
 
@@ -858,12 +845,10 @@ pub async fn process_folder(
             if let Err(e) = compute_focus_scores_background(
                 &app,
                 &results,
-                total,
-                &pipeline_start,
                 &group_result_clone,
                 state_arc,
                 generation,
-                bbox,
+                species_context,
             )
             .await
             {
@@ -887,7 +872,8 @@ pub async fn regroup(
 ) -> Result<GroupResult, String> {
     let (image_infos, generation) = {
         let s = state.lock().map_err(|e| e.to_string())?;
-        let infos = s.image_infos
+        let infos = s
+            .image_infos
             .clone()
             .ok_or_else(|| "没有可用的图片数据，请先处理文件夹".to_string())?;
         (infos, Arc::clone(&s.cancel_flag))
@@ -959,246 +945,48 @@ pub async fn reclassify(
     max_lat: f64,
     min_lng: f64,
     max_lng: f64,
+    china_prior: Option<bool>,
 ) -> Result<(), String> {
-    // 读取 detection_cache 和相关数据
-    let (detection_cache, group_result, cache_dir, generation) = {
+    let (generation, lock) = {
         let s = state.lock().map_err(|e| e.to_string())?;
-        if s.detection_cache.is_empty() {
-            return Err("尚未完成鸟类检测，无法重新分类".to_string());
-        }
         (
-            s.detection_cache.clone(),
-            s.group_result.clone(),
-            s.cache_dir.clone(),
             Arc::clone(&s.cancel_flag),
+            Arc::clone(&s.classification_lock),
         )
     };
-
-    let group_result = group_result.ok_or("没有可用的分组数据")?;
-
-    // 解析分类器和地理过滤网格数据路径
-    let (classifier_model_path, species_db_path): (Option<PathBuf>, Option<PathBuf>) = app
-        .path()
-        .resource_dir()
-        .map(|dir| bird_classification::resolve_classifier_paths_from_resource_dir(&dir))
-        .map(|(m, d)| {
-            let m = if m.exists() { Some(m) } else { None };
-            let d = if d.exists() { Some(d) } else { None };
-            (m, d)
-        })
-        .unwrap_or((None, None));
-
-    let geo_grid_path: Option<PathBuf> = app
-        .path()
-        .resource_dir()
-        .map(|dir| bird_classification::resolve_geo_grid_path_from_resource_dir(&dir))
-        .ok()
-        .filter(|p| p.exists());
-
-    // 判断是否应用省份边界框
-    let province_bbox = if min_lat == 0.0 && max_lat == 0.0 && min_lng == 0.0 && max_lng == 0.0 {
-        None
-    } else {
-        Some((min_lat, max_lat, min_lng, max_lng))
-    };
-
-    let total = detection_cache.len();
-    let mut completed = 0usize;
-
-    // ─── 第一阶段：逐张重跑 classify_detections ───
-    let mut updated_cache = detection_cache.clone();
-
-    for (hash, entry) in detection_cache.iter() {
-        if generation.load(Ordering::Acquire) {
-            return Err("目录已切换".into());
-        }
-        if entry.bboxes.is_empty() {
-            completed += 1;
-            continue;
-        }
-
-        // 获取图片的 medium 缓存路径
-        let medium_path = crate::utils::paths::get_cache_file_path(&cache_dir, hash, "medium");
-
-        // 重跑分类
-        let mut bboxes = entry.bboxes.clone();
-        let _ = bird_classification::classify_detections(
-            &medium_path,
-            &mut bboxes,
-            classifier_model_path.as_deref(),
-            species_db_path.as_deref(),
-            province_bbox,
-            geo_grid_path.as_deref(),
-        );
-
-        // 更新缓存
-        updated_cache.get_mut(hash).unwrap().bboxes = bboxes;
-
-        completed += 1;
-
-        // 流式 emit 进度
-        let progress_percent = if total > 0 {
-            (completed as f64 / total as f64) * 100.0
-        } else {
-            0.0
-        };
-        let progress = ProcessingProgress {
-            state: ProcessingState::FocusScoring,
-            current: completed,
-            total,
-            progress_percent,
-            message: None,
-            current_file: None,
-            elapsed_ms: None,
-            estimated_remaining_ms: None,
-        };
-        let _ = app.emit("processing-progress", &progress);
-    }
-
-    // ─── 第二阶段：分组融合投票重跑 ───
-    for group in &group_result.groups {
-        let group_member_hashes: Vec<&String> = group
-            .picture_hashes
-            .iter()
-            .filter(|h| updated_cache.contains_key(*h))
-            .collect();
-
-        if group_member_hashes.len() < 2 {
-            continue;
-        }
-
-        // 检查是否至少有一个成员有物种结果
-        let any_has_species = group_member_hashes.iter().any(|h| {
-            updated_cache[*h]
-                .bboxes
-                .iter()
-                .any(|b| b.species_name.is_some())
-        });
-
-        if !any_has_species {
-            continue;
-        }
-
-        // 构建投票输入
-        let mut vote_inputs: Vec<(PathBuf, Vec<DetectionBox>)> = Vec::new();
-        for &hash in &group_member_hashes {
-            let medium_path = crate::utils::paths::get_cache_file_path(&cache_dir, hash, "medium");
-            vote_inputs.push((medium_path, updated_cache[hash].bboxes.clone()));
-        }
-
-        // 执行融合投票
-        let mut vote_bboxes_refs: Vec<(&Path, &mut Vec<DetectionBox>)> = Vec::new();
-        for (path, bboxes) in &mut vote_inputs {
-            vote_bboxes_refs.push((path.as_path(), bboxes));
-        }
-
-        if let Err(e) = bird_classification::classify_group_with_fusion(
-            &mut vote_bboxes_refs,
-            classifier_model_path.as_deref(),
-            species_db_path.as_deref(),
-            province_bbox,
-            geo_grid_path.as_deref(),
-        ) {
-            log::warn!("reclassify 分组 {} 投票融合失败: {}", group.id, e);
-            continue;
-        }
-
-        // 先完成投票，统一发布最终分类，包括没有参与投票的单张组。
-        for (i, &hash) in group_member_hashes.iter().enumerate() {
-            if i < vote_inputs.len() {
-                updated_cache.get_mut(hash).unwrap().bboxes = vote_inputs[i].1.clone();
-            }
-
-        }
-    }
-
-    // 写回 detection_cache，更新图片结果缓存和目录分组缓存
-    {
-        let mut s = state.lock().map_err(|e| e.to_string())?;
+    // 等待当前目录的逐帧和融合结果全部就绪，再取检测框快照。
+    let _guard = lock.lock().await;
+    let (groups, inputs) = {
+        let s = state.lock().map_err(|e| e.to_string())?;
         if !Arc::ptr_eq(&generation, &s.cancel_flag) {
             return Err("目录已切换".into());
         }
-        for (hash, entry) in &updated_cache {
-            if let Some(meta) = s.metadata_cache.get_mut(hash) {
-                meta.detection_bboxes.clone_from(&entry.bboxes);
-            }
-            s.detection_cache.insert(hash.clone(), entry.clone());
+        if s.detection_cache.is_empty() {
+            return Err("尚未完成鸟类检测，无法重新分类".into());
         }
-
-        // 更新图片结果缓存（Task 4.2）
-        for (hash, entry) in &updated_cache {
-            if let Some(pr) = s
-                .process_results
-                .as_ref()
-                .and_then(|prs| prs.iter().find(|p| p.hash == *hash))
-            {
-                let mut updated_metadata = pr.metadata.clone();
-                updated_metadata.focus_score = entry.score;
-                updated_metadata.focus_score_method = Some(entry.method.clone());
-                updated_metadata.detection_bboxes = entry.bboxes.clone();
-                let cache = s.cache_dir.clone();
-                let hash_clone = hash.clone();
-                tokio::spawn(async move {
-                    if let Some(mut irc) =
-                        result_cache::load_image_result(&cache, &hash_clone).await
-                    {
-                        irc.metadata = updated_metadata;
-                        let _ = result_cache::save_image_result(&cache, &hash_clone, &irc).await;
-                    }
-                });
-            }
-        }
-
-        // 更新目录分组缓存（Task 4.3）
-        if let Some(ref current_folder) = s.current_folder {
-            if let Some(ref gr) = s.group_result {
-                let file_hashes: Vec<String> = s
-                    .process_results
-                    .as_ref()
-                    .map(|prs| prs.iter().map(|p| p.hash.clone()).collect())
-                    .unwrap_or_default();
-                let image_infos_clone = s.image_infos.clone().unwrap_or_default();
-                let group_cache = DirectoryGroupCache {
-                    folder_path: current_folder.to_string_lossy().to_string(),
-                    file_hashes,
-                    group_result: gr.clone(),
-                    image_infos: image_infos_clone,
-                    cached_at: chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S").to_string(),
-                };
-                let cache = s.cache_dir.clone();
-                let folder = current_folder.to_string_lossy().to_string();
-                tokio::spawn(async move {
-                    let _ = result_cache::save_group_cache(&cache, &folder, &group_cache).await;
-                });
-            }
-        }
-    }
-
-    // 发送完成事件
-    for (hash, entry) in &updated_cache {
-        if generation.load(Ordering::Acquire) {
-            return Err("目录已切换".into());
-        }
-        let _ = app.emit("focus-score-update", serde_json::json!({
-            "hash": hash,
-            "score": entry.score,
-            "method": entry.method,
-            "detectionBboxes": entry.bboxes,
-        }));
-    }
-    let final_progress = ProcessingProgress {
-        state: ProcessingState::FocusScoring,
-        current: total,
-        total,
-        progress_percent: 100.0,
-        message: Some("重新分类完成".to_string()),
-        current_file: None,
-        elapsed_ms: None,
-        estimated_remaining_ms: None,
+        let groups = s.group_result.clone().ok_or("没有可用的分组数据")?;
+        let inputs = s
+            .detection_cache
+            .iter()
+            .map(|(hash, entry)| {
+                let path = crate::utils::paths::get_cache_file_path(&s.cache_dir, hash, "medium");
+                let filename = s.hash_filename_map.get(hash).cloned().unwrap_or_default();
+                (
+                    hash.clone(),
+                    AnalysisInput {
+                        path,
+                        filename,
+                        cached: Some(entry.clone()),
+                    },
+                )
+            })
+            .collect();
+        (groups, inputs)
     };
-    let _ = app.emit("processing-progress", &final_progress);
-
-    Ok(())
+    let region =
+        bird_classification::region((Some(min_lat), Some(max_lat), Some(min_lng), Some(max_lng)));
+    let context = SpeciesContext::new(region, china_prior.unwrap_or(false));
+    analyze_frames(&app, inputs, &groups, &state, &generation, context, true).await
 }
 
 /// 取消正在进行的处理
@@ -1279,7 +1067,10 @@ fn scan_image_files_internal(folder: &Path) -> Result<Vec<PathBuf>, std::io::Err
     }
     log::debug!(
         "[scan_image_files] folder={}, total_entries={}, file_count={}, image_count={}",
-        folder.display(), total_entries, file_count, files.len()
+        folder.display(),
+        total_entries,
+        file_count,
+        files.len()
     );
     Ok(files)
 }
@@ -1352,457 +1143,309 @@ fn parse_capture_time(time_str: &str) -> Option<NaiveDateTime> {
         .ok()
 }
 
-/// 单帧检测结果（暂存，用于分组投票）
-struct FrameDetectionResult {
-    hash: String,
-    score: Option<u32>,
-    method: FocusScoringMethod,
-    bboxes: Vec<DetectionBox>,
+struct AnalysisInput {
+    path: PathBuf,
+    filename: String,
+    cached: Option<DetectionCacheEntry>,
 }
 
-/// 异步后台计算合焦程度评分
-///
-/// 在单独的任务中计算所有图片的合焦评分，并定期发送进度事件。
-/// 完成后对所有分组执行多帧概率融合投票，通过 `species-vote-update` 事件
-/// 将投票结果发送到前端。
+/// 检测、分类与融合共用一条路径，重分类只使用缓存的检测框和合焦分数。
 async fn compute_focus_scores_background(
     app: &tauri::AppHandle,
     results: &[ProcessResult],
-    total: usize,
-    focus_scoring_start: &Instant,
     group_result: &GroupResult,
     state: Arc<Mutex<SessionState>>,
     generation: Arc<std::sync::atomic::AtomicBool>,
-    bbox: Option<(f64, f64, f64, f64)>,
+    context: SpeciesContext,
 ) -> Result<(), String> {
-    if results.is_empty() {
-        return Ok(());
-    }
-
-    // 解析模型路径（macOS .app bundle 需要 resource_dir）
-    let model_path: Option<PathBuf> = app
-        .path()
-        .resource_dir()
-        .map(|dir| bird_detection::resolve_model_path_from_resource_dir(&dir))
-        .ok()
-        .filter(|p: &PathBuf| p.exists());
-    if model_path.is_none() {
-        log::warn!("resource_dir 下未找到模型文件，将回退到默认路径搜索");
-    }
-    let model_path = model_path; // 不可变
-
-    // 解析分类器模型和物种数据库路径
-    let (classifier_model_path, species_db_path): (Option<PathBuf>, Option<PathBuf>) = app
-        .path()
-        .resource_dir()
-        .map(|dir| bird_classification::resolve_classifier_paths_from_resource_dir(&dir))
-        .map(|(m, d)| {
-            let m = if m.exists() { Some(m) } else { None };
-            let d = if d.exists() { Some(d) } else { None };
-            (m, d)
+    let lock = Arc::clone(&state.lock().map_err(|e| e.to_string())?.classification_lock);
+    let _guard = lock.lock().await;
+    let inputs = results
+        .iter()
+        .map(|r| {
+            let cached = r
+                .metadata
+                .focus_score_method
+                .as_ref()
+                .map(|method| DetectionCacheEntry {
+                    score: r.metadata.focus_score,
+                    method: method.clone(),
+                    bboxes: r.metadata.detection_bboxes.clone(),
+                });
+            (
+                r.hash.clone(),
+                AnalysisInput {
+                    path: PathBuf::from(&r.medium_path),
+                    filename: r.filename.clone(),
+                    cached,
+                },
+            )
         })
-        .unwrap_or((None, None));
-    if classifier_model_path.is_none() {
-        log::info!("resource_dir 下未找到分类器模型，将回退到默认路径搜索或跳过物种分类");
-    }
+        .collect();
+    analyze_frames(
+        app,
+        inputs,
+        group_result,
+        &state,
+        &generation,
+        context,
+        false,
+    )
+    .await
+}
 
-    // 解析地理过滤网格数据路径
-    let geo_grid_path: Option<PathBuf> = app
-        .path()
-        .resource_dir()
-        .map(|dir| bird_classification::resolve_geo_grid_path_from_resource_dir(&dir))
-        .ok()
-        .filter(|p| p.exists());
-    if geo_grid_path.is_some() {
-        if let Some((minla, maxla, minln, maxln)) = bbox {
-            log::info!(
-                "地理过滤网格数据已找到，将启用边界框物种过滤 ({:.1}~{:.1}°N, {:.1}~{:.1}°E)",
-                minla, maxla, minln, maxln
-            );
+fn publish_detection(
+    app: &tauri::AppHandle,
+    state: &Mutex<SessionState>,
+    generation: &Arc<std::sync::atomic::AtomicBool>,
+    hash: &str,
+    entry: &DetectionCacheEntry,
+) -> Result<(), String> {
+    {
+        let mut s = state.lock().map_err(|e| e.to_string())?;
+        if !Arc::ptr_eq(generation, &s.cancel_flag) || generation.load(Ordering::Acquire) {
+            return Err("目录已切换".into());
+        }
+        if let Some(meta) = s.metadata_cache.get_mut(hash) {
+            meta.focus_score = entry.score;
+            meta.focus_score_method = Some(entry.method.clone());
+            meta.detection_bboxes.clone_from(&entry.bboxes);
+        }
+        s.detection_cache.insert(hash.to_owned(), entry.clone());
+    }
+    let _ = app.emit(
+        "focus-score-update",
+        serde_json::json!({
+            "hash": hash,
+            "score": entry.score,
+            "method": entry.method,
+            "detectionBboxes": entry.bboxes,
+        }),
+    );
+    Ok(())
+}
+
+/// 只写回最终标签，避免较晚完成的单帧写入覆盖融合结果。
+async fn save_detection(
+    cache_dir: &Path,
+    hash: &str,
+    entry: DetectionCacheEntry,
+    context: Option<SpeciesContext>,
+    generation: &std::sync::atomic::AtomicBool,
+) {
+    if let Some(mut cached) = result_cache::load_image_result(cache_dir, hash).await {
+        if generation.load(Ordering::Acquire) {
+            return;
+        }
+        cached.metadata.focus_score = entry.score;
+        cached.metadata.focus_score_method = Some(entry.method);
+        cached.metadata.detection_bboxes = entry.bboxes;
+        cached.species_context = context;
+        if let Err(e) = result_cache::save_image_result(cache_dir, hash, &cached).await {
+            log::warn!("保存识别结果失败: {}", e);
         }
     }
+}
 
-    // 并发计算配置
-    let max_concurrency = std::cmp::min(4, num_cpus::get()); // 限制在 4 个并发
-    let semaphore = Arc::new(Semaphore::new(max_concurrency));
-    let mut join_set = tokio::task::JoinSet::new();
-
-    // 发出 FocusScoring 阶段开始事件
-    emit_progress(
-        app,
-        ProcessingState::FocusScoring,
-        0,
-        total,
-        None,
-        focus_scoring_start,
+async fn analyze_frames(
+    app: &tauri::AppHandle,
+    inputs: HashMap<String, AnalysisInput>,
+    groups: &GroupResult,
+    state: &Mutex<SessionState>,
+    generation: &Arc<std::sync::atomic::AtomicBool>,
+    context: SpeciesContext,
+    reclassifying: bool,
+) -> Result<(), String> {
+    let start = Instant::now();
+    let cache_dir = state.lock().map_err(|e| e.to_string())?.cache_dir.clone();
+    let resource_dir = app.path().resource_dir().ok();
+    let detector = resource_dir
+        .as_deref()
+        .map(bird_detection::resolve_model_path_from_resource_dir)
+        .filter(|p| p.exists());
+    let (model, db) = resource_dir
+        .as_deref()
+        .map(bird_classification::resolve_classifier_paths_from_resource_dir)
+        .map(|(m, d)| {
+            (
+                Some(m).filter(|p| p.exists()),
+                Some(d).filter(|p| p.exists()),
+            )
+        })
+        .unwrap_or_default();
+    let local_species = match (context.region, resource_dir) {
+        (Some((s, n, w, e)), Some(dir)) => tokio::task::spawn_blocking(move || {
+            let path = bird_classification::resolve_geo_grid_path_from_resource_dir(&dir);
+            geo_filter::query_local_species_in_bbox(s, n, w, e, &path)
+        })
+        .await
+        .ok()
+        .flatten(),
+        _ => None,
+    };
+    let context = SpeciesContext::new(
+        context.region.filter(|_| local_species.is_some()),
+        context.china_prior,
+    );
+    let ranking = Arc::new(
+        bird_classification::SpeciesRanking::new(
+            local_species.as_deref().unwrap_or_default(),
+            context.china_prior,
+        )
+        .with_region(context.region),
     );
 
-    // 为每个结果生成任务
-    let bbox_for_tasks = bbox; // f64 Copy，无需 Arc
-    for (idx, result) in results.iter().enumerate() {
-        let sem = Arc::clone(&semaphore);
-        let hash = result.hash.clone();
-        let medium_path = PathBuf::from(&result.medium_path);
-        let filename = result.filename.clone();
-        let model_path_for_task = model_path.clone();
-        let classifier_model_for_task = classifier_model_path.clone();
-        let species_db_for_task = species_db_path.clone();
-        let geo_grid_for_task = geo_grid_path.clone();
-
-        let token = Arc::clone(&generation);
-        join_set.spawn(async move {
-            let _permit = sem.acquire().await.ok();
+    // 按组、按拍摄顺序投递，最多四张并行。结果按投递顺序取出，一组完成即释放其概率向量。
+    let mut ordered = Vec::with_capacity(inputs.len());
+    for group in &groups.groups {
+        for (i, hash) in group.picture_hashes.iter().enumerate() {
+            let input = inputs.get(hash).ok_or("分组缺少图片处理结果")?;
+            ordered.push((hash.as_str(), input, i + 1 == group.picture_hashes.len()));
+        }
+    }
+    let total = ordered.len();
+    emit_progress(app, ProcessingState::FocusScoring, 0, total, None, &start);
+    let mut jobs = ordered.iter().map(|(_, input, _)| {
+        let path = input.path.clone();
+        let cached = input.cached.clone();
+        let (detector, model, db) = (detector.clone(), model.clone(), db.clone());
+        let ranking = Arc::clone(&ranking);
+        let token = Arc::clone(generation);
+        tokio::task::spawn_blocking(move || {
             if token.load(Ordering::Acquire) {
-                return (idx, hash, Err("已换目录".to_string()), filename);
+                return None;
             }
-
-            // CPU 密集型操作在 blocking 线程中执行
-            let hash_clone = hash.clone();
-            let medium_path_clone = medium_path.clone();
-            let model_path_clone = model_path_for_task.clone();
-            let classifier_model_clone = classifier_model_for_task.clone();
-            let species_db_clone = species_db_for_task.clone();
-            let geo_grid_clone = geo_grid_for_task.clone();
-            let bbox_clone = bbox_for_tasks;
-            let result = tokio::task::spawn_blocking(move || {
-                // 1. 鸟类检测
-                let detection =
-                    bird_detection::detect_birds(&medium_path_clone, model_path_clone.as_deref());
-                let (best_bbox, mut all_bboxes) = match detection {
-                    Ok(result) if !result.bboxes.is_empty() => {
-                        // 取置信度最高的框用于评分
-                        let best = result
-                            .bboxes
-                            .iter()
-                            .max_by(|a, b| {
-                                a.confidence
-                                    .partial_cmp(&b.confidence)
-                                    .unwrap_or(std::cmp::Ordering::Equal)
-                            })
-                            .cloned();
-                        (best, result.bboxes)
-                    }
-                    Ok(result) => (None, result.bboxes),
-                    Err(e) => {
-                        log::warn!("鸟类检测失败 {}: {}", medium_path_clone.display(), e);
-                        (None, vec![])
-                    }
+            let (mut frame, cached_focus) = match cached {
+                Some(entry) => (
+                    ClassifiedFrame::new(entry.bboxes),
+                    Some((entry.score, entry.method)),
+                ),
+                None => (ClassifiedFrame::default(), None),
+            };
+            let classification = if cached_focus.is_some() {
+                frame.classify(&path, model.as_deref(), db.as_deref(), &ranking)
+            } else {
+                frame
+                    .detect_and_classify(
+                        &path,
+                        detector.as_deref(),
+                        model.as_deref(),
+                        db.as_deref(),
+                        &ranking,
+                        &token,
+                    )
+                    .map(|_| ())
+            };
+            if token.load(Ordering::Acquire) {
+                return None;
+            }
+            if let Err(e) = &classification {
+                log::warn!("鸟类分析失败 {}: {}", path.display(), e);
+            }
+            let (score, method) = cached_focus.unwrap_or_else(|| {
+                // 检测框按分数降序排列。通过视觉复核后才能进入评分、融合和缓存。
+                let Some(best) = frame.bboxes.first() else {
+                    return (None, FocusScoringMethod::Undetected);
                 };
-
-                // 2. 鸟种分类（best-effort，失败不影响后续）
-                if !all_bboxes.is_empty() {
-                    let _ = bird_classification::classify_detections(
-                        &medium_path_clone,
-                        &mut all_bboxes,
-                        classifier_model_clone.as_deref(),
-                        species_db_clone.as_deref(),
-                        bbox_clone,
-                        geo_grid_clone.as_deref(),
-                    );
-                }
-
-                // 3. 区域合焦评分
-                let (score, method) = focus_score::calculate_focus_score_with_bbox(
-                    &medium_path_clone,
-                    best_bbox.as_ref(),
-                )
-                .unwrap_or((None, FocusScoringMethod::Undetected));
-
-                (score, method, all_bboxes)
-            })
-            .await
-            .map_err(|e| format!("任务失败: {}", e));
-
-            (idx, hash_clone, result, filename)
-        });
-    }
-
-    // 收集所有帧的结果，每帧完成即流式 emit 初步结果
-    let mut frame_results: Vec<FrameDetectionResult> = Vec::with_capacity(total);
-    let mut completed = 0usize;
-
-    while let Some(join_result) = join_set.join_next().await {
+                focus_score::calculate_focus_score_with_bbox(&path, Some(best))
+                    .unwrap_or((None, FocusScoringMethod::Undetected))
+            });
+            Some((score, method, frame, classification.is_ok()))
+        })
+    });
+    let mut running: std::collections::VecDeque<_> =
+        jobs.by_ref().take(num_cpus::get().min(4)).collect();
+    let mut frames = Vec::new();
+    let mut entries = Vec::new();
+    let mut completed = Vec::new();
+    for (i, &(hash, input, end_of_group)) in ordered.iter().enumerate() {
         if generation.load(Ordering::Acquire) {
-            return Ok(());
+            return Err("目录已切换".into());
         }
-        match join_result {
-            Ok((_idx, hash, Ok((score, method, bboxes)), filename)) => {
-                completed += 1;
-
-                // 写入 detection_cache
-                if let Ok(mut s) = state.lock() {
-                    if !Arc::ptr_eq(&generation, &s.cancel_flag) {
-                        return Ok(());
-                    }
-                    if let Some(meta) = s.metadata_cache.get_mut(&hash) {
-                        meta.focus_score = score;
-                        meta.focus_score_method = Some(method.clone());
-                        meta.detection_bboxes.clone_from(&bboxes);
-                    }
-                    s.detection_cache.insert(
-                        hash.clone(),
-                        DetectionCacheEntry {
-                            score,
-                            method: method.clone(),
-                            bboxes: bboxes.clone(),
-                        },
-                    );
-                    // 更新图片结果缓存的 metadata（阶段 6）
-                    if let Some(pr) = s
-                        .process_results
-                        .as_ref()
-                        .and_then(|prs| prs.iter().find(|p| p.hash == hash))
-                    {
-                        let mut updated_metadata = pr.metadata.clone();
-                        updated_metadata.focus_score = score;
-                        updated_metadata.focus_score_method = Some(method.clone());
-                        updated_metadata.detection_bboxes = bboxes.clone();
-                        let cache_dir = s.cache_dir.clone();
-                        let hash_clone = hash.clone();
-                        tokio::spawn(async move {
-                            if let Some(mut irc) =
-                                result_cache::load_image_result(&cache_dir, &hash_clone).await
-                            {
-                                irc.metadata = updated_metadata;
-                                let _ =
-                                    result_cache::save_image_result(&cache_dir, &hash_clone, &irc)
-                                        .await;
-                            }
-                        });
-                    }
-                }
-
-                if generation.load(Ordering::Acquire) {
-                    return Ok(());
-                }
-                // 立即 emit 初步结果，前端先显示单帧分类结果
-                let _ = app.emit(
-                    "focus-score-update",
-                    serde_json::json!({
-                        "hash": &hash,
-                        "score": score,
-                        "method": method,
-                        "detectionBboxes": &bboxes,
-                    }),
-                );
-
-                frame_results.push(FrameDetectionResult {
-                    hash,
-                    score,
-                    method,
-                    bboxes,
-                });
-
-                emit_progress(
-                    app,
-                    ProcessingState::FocusScoring,
-                    completed,
-                    total,
-                    Some(filename),
-                    focus_scoring_start,
-                );
-            }
-            Ok((_idx, hash, Err(err), _filename)) => {
-                completed += 1;
-                log::warn!("计算 {} 的合焦评分失败: {}", hash, err);
-
-                // 写入 detection_cache（空结果）
-                if let Ok(mut s) = state.lock() {
-                    if !Arc::ptr_eq(&generation, &s.cancel_flag) {
-                        return Ok(());
-                    }
-                    if let Some(meta) = s.metadata_cache.get_mut(&hash) {
-                        meta.focus_score = None;
-                        meta.focus_score_method = Some(FocusScoringMethod::Undetected);
-                        meta.detection_bboxes.clear();
-                    }
-                    s.detection_cache.insert(
-                        hash.clone(),
-                        DetectionCacheEntry {
-                            score: None,
-                            method: FocusScoringMethod::Undetected,
-                            bboxes: vec![],
-                        },
-                    );
-                    // 更新图片结果缓存的 metadata（阶段 6 - 检测失败）
-                    if let Some(pr) = s
-                        .process_results
-                        .as_ref()
-                        .and_then(|prs| prs.iter().find(|p| p.hash == hash))
-                    {
-                        let mut updated_metadata = pr.metadata.clone();
-                        updated_metadata.focus_score = None;
-                        updated_metadata.focus_score_method = Some(FocusScoringMethod::Undetected);
-                        updated_metadata.detection_bboxes = vec![];
-                        let cache_dir = s.cache_dir.clone();
-                        let hash_clone = hash.clone();
-                        tokio::spawn(async move {
-                            if let Some(mut irc) =
-                                result_cache::load_image_result(&cache_dir, &hash_clone).await
-                            {
-                                irc.metadata = updated_metadata;
-                                let _ =
-                                    result_cache::save_image_result(&cache_dir, &hash_clone, &irc)
-                                        .await;
-                            }
-                        });
-                    }
-                }
-
-                frame_results.push(FrameDetectionResult {
-                    hash: hash.clone(),
-                    score: None,
-                    method: FocusScoringMethod::Undetected,
-                    bboxes: vec![],
-                });
-
-                let _ = app.emit(
-                    "focus-score-update",
-                    serde_json::json!({
-                        "hash": &hash,
-                        "score": null,
-                        "method": "Undetected",
-                        "detectionBboxes": [],
-                    }),
-                );
-
-                emit_progress(
-                    app,
-                    ProcessingState::FocusScoring,
-                    completed,
-                    total,
+        let task = running.pop_front().ok_or("缺少分类任务")?;
+        let (score, method, frame, valid) = match task.await {
+            Ok(Some(out)) => out,
+            Ok(None) => return Err("目录已切换".into()),
+            Err(e) => {
+                log::warn!("后台任务失败 {}: {}", input.filename, e);
+                (
                     None,
-                    focus_scoring_start,
-                );
+                    FocusScoringMethod::Undetected,
+                    ClassifiedFrame::default(),
+                    false,
+                )
             }
-            Err(join_err) => {
-                completed += 1;
-                log::warn!("合焦评分任务错误: {}", join_err);
-                emit_progress(
-                    app,
-                    ProcessingState::FocusScoring,
-                    completed,
-                    total,
-                    None,
-                    focus_scoring_start,
-                );
+        };
+        if let Some(job) = jobs.next() {
+            running.push_back(job);
+        }
+        let entry = DetectionCacheEntry {
+            score,
+            method,
+            bboxes: frame.bboxes.clone(),
+        };
+        if !reclassifying {
+            publish_detection(app, state, generation, hash, &entry)?;
+        }
+        frames.push(frame);
+        entries.push((hash, entry, valid));
+        if end_of_group {
+            if frames.len() > 1 {
+                bird_classification::fuse_group(&mut frames, &ranking);
+            }
+            for ((hash, mut entry, ok), frame) in entries.drain(..).zip(frames.drain(..)) {
+                if entry.bboxes != frame.bboxes {
+                    entry.bboxes = frame.bboxes;
+                    if !reclassifying {
+                        publish_detection(app, state, generation, hash, &entry)?;
+                    }
+                }
+                if reclassifying {
+                    completed.push((hash, entry, ok));
+                } else {
+                    save_detection(&cache_dir, hash, entry, ok.then_some(context), generation)
+                        .await;
+                }
             }
         }
+        emit_progress(
+            app,
+            ProcessingState::FocusScoring,
+            i + 1,
+            total,
+            Some(input.filename.clone()),
+            &start,
+        );
     }
-
-    // ═══════════════════════════════════════════════════════
-    // 分组融合投票 — 仅多帧分组需要投票，投票后 emit 融合结果
-    // 初步结果已在上面逐帧 emit，此处覆盖为融合后的最终结果
-    // ═══════════════════════════════════════════════════════
-
-    // 构建 hash → 检测结果索引
-    let hash_to_result: HashMap<String, usize> = frame_results
-        .iter()
-        .enumerate()
-        .map(|(i, r)| (r.hash.clone(), i))
-        .collect();
-
-    // 仅处理多帧分组的融合投票
-    for group in &group_result.groups {
-        // 收集该分组内有检测结果的图片
-        let group_member_indices: Vec<usize> = group
-            .picture_hashes
-            .iter()
-            .filter_map(|h| hash_to_result.get(h).copied())
-            .collect();
-
-        // 只有多于 1 帧有检测结果时才做融合
-        if group_member_indices.len() < 2 {
-            continue;
-        }
-
-        // 检查是否至少有一个成员有物种结果（投票才有意义）
-        let any_has_species = group_member_indices.iter().any(|&idx| {
-            frame_results[idx]
-                .bboxes
-                .iter()
-                .any(|b| b.species_name.is_some())
-        });
-
-        if !any_has_species {
-            continue;
-        }
-
-        // 构建投票输入：每个成员的 (图片路径, bboxes)
-        let mut vote_inputs: Vec<(PathBuf, Vec<DetectionBox>)> = Vec::new();
-        for &idx in &group_member_indices {
-            let result_idx = results
-                .iter()
-                .position(|r| r.hash == frame_results[idx].hash);
-            let medium_path = result_idx.map(|i| PathBuf::from(&results[i].medium_path));
-            if let Some(path) = medium_path {
-                vote_inputs.push((path, frame_results[idx].bboxes.clone()));
-            }
-        }
-
-        // 执行融合投票
-        let mut vote_bboxes_refs: Vec<(&Path, &mut Vec<DetectionBox>)> = Vec::new();
-        for (path, bboxes) in &mut vote_inputs {
-            vote_bboxes_refs.push((path.as_path(), bboxes));
-        }
-
-        if let Err(e) = bird_classification::classify_group_with_fusion(
-            &mut vote_bboxes_refs,
-            classifier_model_path.as_deref(),
-            species_db_path.as_deref(),
-            bbox,
-            geo_grid_path.as_deref(),
-        ) {
-            log::warn!("分组 {} 投票融合失败: {}", group.id, e);
-            continue;
-        }
-
-        // 将投票结果回写到 frame_results 并 emit 融合后的最终结果
-        for (i, &idx) in group_member_indices.iter().enumerate() {
-            if i < vote_inputs.len() {
-                frame_results[idx].bboxes = vote_inputs[i].1.clone();
-            }
-            if generation.load(Ordering::Acquire) {
-                return Ok(());
-            }
-            let frame = &frame_results[idx];
-            // 更新 detection_cache 中的 bboxes（融合结果）
-            if let Ok(mut s) = state.lock() {
-                if !Arc::ptr_eq(&generation, &s.cancel_flag) {
-                    return Ok(());
-                }
-                if let Some(meta) = s.metadata_cache.get_mut(&frame.hash) {
-                    meta.detection_bboxes.clone_from(&frame.bboxes);
-                }
-                if let Some(entry) = s.detection_cache.get_mut(&frame.hash) {
-                    entry.bboxes = frame.bboxes.clone();
-                }
-            }
-            let _ = app.emit(
-                "focus-score-update",
-                serde_json::json!({
-                    "hash": &frame.hash,
-                    "score": frame.score,
-                    "method": frame.method,
-                    "detectionBboxes": frame.bboxes,
-                }),
-            );
-        }
+    // 切换地域时，等所有图片都完成后再应用，避免失败时混用两个地域。
+    if completed.iter().any(|(_, _, valid)| !valid) {
+        return Err("部分图片分类失败，请重试".into());
     }
-
-    // 发送完成事件
+    for (hash, entry, _) in completed {
+        publish_detection(app, state, generation, hash, &entry)?;
+        save_detection(&cache_dir, hash, entry, Some(context), generation).await;
+    }
+    if generation.load(Ordering::Acquire) {
+        return Err("目录已切换".into());
+    }
     let final_progress = ProcessingProgress {
         state: ProcessingState::FocusScoring,
         current: total,
         total,
         progress_percent: 100.0,
-        message: Some("合焦评分完成".to_string()),
+        message: Some(
+            if reclassifying {
+                "重新分类完成"
+            } else {
+                "合焦评分完成"
+            }
+            .to_string(),
+        ),
         current_file: None,
-        elapsed_ms: Some(focus_scoring_start.elapsed().as_secs_f64() * 1000.0),
+        elapsed_ms: Some(start.elapsed().as_secs_f64() * 1000.0),
         estimated_remaining_ms: None,
     };
     let _ = app.emit("processing-progress", &final_progress);
-
     Ok(())
 }
 
@@ -1813,13 +1456,20 @@ mod tests {
     #[test]
     fn scan_is_atomic_and_invalidates_previous_workers_only_on_commit() {
         let mut original = SessionState::new();
-        original.hash_path_map.insert("picked".into(), "old.nef".into());
+        original
+            .hash_path_map
+            .insert("picked".into(), "old.nef".into());
         let old_worker = Arc::clone(&original.cancel_flag);
         let live = Mutex::new(original);
         drop(begin_scan(&live, "empty").unwrap());
         let cancelled = begin_scan(&live, "cancelled").unwrap();
         assert!(begin_scan(&live, "concurrent").is_err());
-        live.lock().unwrap().pending_scan.upgrade().unwrap().store(true, Ordering::Release);
+        live.lock()
+            .unwrap()
+            .pending_scan
+            .upgrade()
+            .unwrap()
+            .store(true, Ordering::Release);
         assert!(commit_scan(&live, cancelled).is_err());
         assert!(!old_worker.load(Ordering::Acquire));
         assert!(live.lock().unwrap().hash_path_map.contains_key("picked"));
@@ -1966,28 +1616,21 @@ mod tests {
         assert!(should_error, "detection_cache 为空时应触发错误");
     }
 
-    /// 测试：省份边界框用于地理过滤
     #[test]
-    fn test_reclassify_province_bbox() {
-        let province_bbox: Option<(f64, f64, f64, f64)> = Some((21.1, 29.3, 97.5, 106.2));
-        assert_eq!(province_bbox, Some((21.1, 29.3, 97.5, 106.2)), "应使用省份边界框");
-    }
-
-    /// 测试：全零边界框表示不应用地理过滤
-    #[test]
-    fn test_reclassify_no_geo_filter() {
-        let min_lat = 0.0;
-        let max_lat = 0.0;
-        let min_lng = 0.0;
-        let max_lng = 0.0;
-
-        let province_bbox = if min_lat == 0.0 && max_lat == 0.0 && min_lng == 0.0 && max_lng == 0.0 {
+    fn region_is_global_if_missing_cleared_or_invalid() {
+        use bird_classification::region;
+        assert_eq!(region((None, None, None, None)), None);
+        assert_eq!(region((Some(0.0), Some(0.0), Some(0.0), Some(0.0))), None);
+        assert_eq!(region((Some(32.0), None, Some(1.0), Some(2.0))), None);
+        assert_eq!(region((Some(32.0), Some(1.0), Some(1.0), Some(2.0))), None);
+        assert_eq!(
+            region((Some(-5.0), Some(1.0), Some(1.0), Some(f64::INFINITY))),
             None
-        } else {
-            Some((min_lat, max_lat, min_lng, max_lng))
-        };
-
-        assert_eq!(province_bbox, None, "全零边界框时不应用地理过滤");
+        );
+        assert_eq!(
+            region((Some(21.1), Some(29.3), Some(97.5), Some(106.2))),
+            Some((21.1, 29.3, 97.5, 106.2))
+        );
     }
 
     /// 测试：detection_cache 读写

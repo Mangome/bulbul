@@ -22,6 +22,8 @@ import {
   checkForUpdate,
   downloadAndInstallUpdate,
   getCurrentVersion,
+  getPublishedVersion,
+  openReleasePage,
 } from '../../services/updaterService';
 import type { CacheSizeInfo } from '../../services/cacheService';
 import type { AvailableUpdateInfo } from '../../services/updaterService';
@@ -376,6 +378,7 @@ export function SettingsPanel({
     if (isUpdateBusy) return;
 
     setUpdateStatus('checking');
+    setUpdateInfo(null);
     setUpdateMessage('正在检查更新...');
     setDownloadedBytes(0);
     setTotalBytes(null);
@@ -397,9 +400,14 @@ export function SettingsPanel({
       setUpdateInfo(result.update);
       setUpdateStatus('available');
       setUpdateMessage(`发现新版本 v${result.update.version}`);
-    } catch (err) {
+    } catch {
+      const published = await getPublishedVersion().catch(() => null);
       setUpdateStatus('error');
-      setUpdateMessage(err instanceof Error ? err.message : '检查更新失败');
+      setUpdateMessage(
+        published
+          ? `GitHub 最新正式版为 v${published}。更新清单暂不可用，无法自动安装。`
+          : '检查更新失败，请稍后重试或查看正式发布页。',
+      );
     }
   }, [isUpdateBusy]);
 
@@ -730,6 +738,14 @@ export function SettingsPanel({
                   >
                     {updateStatus === 'checking' ? '检查中...' : '检查更新'}
                   </button>
+                  {updateStatus === 'error' && (
+                    <button
+                      className={`${cls.actionBtn} ${cls.actionBtnDefault}`}
+                      onClick={() => void openReleasePage().catch(() => setUpdateMessage('无法打开发布页，请检查默认浏览器设置。'))}
+                    >
+                      查看正式发布页
+                    </button>
+                  )}
                   {updateInfo && (
                     <button
                       className={`${cls.actionBtn} ${cls.actionBtnPrimary}`}

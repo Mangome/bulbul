@@ -125,16 +125,12 @@ export function TopNavBar({
   }, [regionSearch]);
 
   const handleSelectRegion = useCallback(async (region: Region | null) => {
-    setRegion(region);
     setShowRegionPopover(false);
     setRegionSearch('');
     setReclassifyLoading(true);
     try {
-      if (region) {
-        await reclassify(region.minLat, region.maxLat, region.minLng, region.maxLng);
-      } else {
-        await reclassify(0.0, 0.0, 0.0, 0.0);
-      }
+      await reclassify(region);
+      setRegion(region);
     } catch (e) {
       console.error('重分类失败:', e);
     } finally {
@@ -318,7 +314,7 @@ export function TopNavBar({
                       className={`${cls.regionItem} ${cls.regionItemClear}`}
                       onClick={() => handleSelectRegion(null)}
                     >
-                      清除选择
+                      全球
                     </button>
                   )}
                   {filteredGroups.map((g) => (

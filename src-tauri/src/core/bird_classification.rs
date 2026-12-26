@@ -1,55 +1,38 @@
 //! 鸟种分类模块
 //!
-//! 基于 ResNet34 全球鸟类分类 ONNX 模型（bird_classifier.onnx, INT8 QDQ 量化）。
-//!
-//! 处理流程：
-//! 1. 加载 ONNX 分类模型和物种数据库（首次缓存到内存）
-//! 2. 根据检测框裁剪图片中的鸟类区域
-//! 3. Resize 到 224×224 + ImageNet 标准归一化（mean/std）
-//! 4. ResNet34/MetaFGNet 推理获得 10,964 类 logits
-//! 5. Softmax 转概率 + argmax 对应物种
-//! 6. 从物种数据库查找中文名/英文名
-//!
-//! 模型输入: `images` [1, 3, 224, 224] float32（NCHW，ImageNet 归一化）
-//! 模型输出: `output0` [1, 11000] float32（原始 logits，需手动 softmax）
-//!
-//! 训练数据: DIB-10K 全球鸟类数据集（10,964 种）
-//! 替代原 YOLOv8s-cls 373 类中国鸟类模型以实现全球鸟种覆盖。
-//! 旧模型归档于 temp/legacy_models/species_database_v2_cn_373.json。
-//!
-//! 设计原则：
-//! - Best-effort：分类失败不影响主流水线，仅 log warn
-//! - 物种名称优先中文名，无中文名时 fallback 英文名
+//! ResNet34 INT8 模型输入为 ImageNet 归一化的 RGB [1, 3, 224, 224]。
+//! 模型输出 11,000 个 logits，随包数据库按顺序映射前 10,964 类。
+//! 先保留每个检测框的视觉概率，单帧和连拍融合分别应用一次地域权重。
 
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
-use crate::core::bird_detection::DetectionBox;
-use crate::core::geo_filter;
+use crate::core::bird_detection::{self, DetectionBox};
+mod ranking;
 use crate::models::AppError;
+pub use ranking::SpeciesRanking;
+use ranking::TightCrop;
 
 /// 分类器输入尺寸
 const CLASSIFIER_INPUT_SIZE: u32 = 224;
 
-/// 鸟种最低置信度阈值（低于此值不标注物种名称）
-///
-/// 在 10,964 类全球鸟种模型下，类似别的概率被摊薄，置信度天然分散，
-/// 因此阈值从 0.25 降低到 0.10，避免过滤掉正确识别。
+/// 低于此值不标注物种名称。前端鸟种统计另有 0.85 门槛。
 const SPECIES_CONFIDENCE_THRESHOLD: f32 = 0.10;
 
 /// 分类器推理线程数
 const CLASSIFIER_INTRA_THREADS: usize = 2;
 
-/// 默认边界框：中国地理中心附近（陕西省泾阳县，约 35°N, 105°E）
-///
-/// 当用户未选择省份时，使用此边界框作为地理过滤的默认值，
-/// 将 10,964 种全球鸟类缩减到约 100-200 种中国可见鸟种，大幅提升识别准确率。
-///
-/// 选择 35°N, 105°E 附近 2°×2° 边界框的原因：
-/// - 该坐标位于中国中部，覆盖的物种列表对中国大部分地区有较好代表性
-/// - 用户后续可通过省份选择器精确定位，覆盖更精准的结果
-pub const DEFAULT_BBOX: Option<(f64, f64, f64, f64)> = Some((34.0, 36.0, 104.0, 106.0));
+pub type Region = (f64, f64, f64, f64);
+
+/// 无有效边界时跳过网格加权。全国权重由独立选项控制。
+pub fn region(bounds: (Option<f64>, Option<f64>, Option<f64>, Option<f64>)) -> Option<Region> {
+    let (south, north, west, east) = bounds;
+    let bounds = (south?, north?, west?, east?);
+    let (s, n, w, e) = bounds;
+    (s >= -90.0 && s < n && n <= 90.0 && w >= -180.0 && w < e && e <= 180.0).then_some(bounds)
+}
 
 /// 物种数据库条目
 #[derive(Debug, Clone, Deserialize)]
@@ -61,7 +44,7 @@ struct SpeciesEntry {
     scientific_name: String,
     /// 英文俗名
     common_name_en: String,
-    /// 中文俗名（理论上 373 种全部有中文名；若因数据源缺失则为 null）
+    /// 中文俗名（缺失时为 null）
     common_name_zh: Option<String>,
     /// 目（用于调试）
     #[allow(dead_code)]
@@ -128,6 +111,17 @@ fn load_species_database(db_path: &Path) -> Result<(), AppError> {
     let entries: Vec<SpeciesEntry> = serde_json::from_str(&content)
         .map_err(|e| AppError::ClassificationFailed(format!("物种数据库解析失败: {}", e)))?;
 
+    if entries.is_empty()
+        || entries
+            .iter()
+            .enumerate()
+            .any(|(i, entry)| entry.class_id != i + 1)
+    {
+        return Err(AppError::ClassificationFailed(
+            "物种库类别索引不连续".into(),
+        ));
+    }
+
     log::info!("物种数据库已加载: {} 个物种", entries.len());
     *db = Some(entries);
     Ok(())
@@ -135,17 +129,20 @@ fn load_species_database(db_path: &Path) -> Result<(), AppError> {
 
 // ─── 图像预处理 ────────────────────────────────────
 
-/// 分类器裁剪区域向外扩展的比例
-///
-/// 检测框紧贴鸟体时会丢失背景上下文（生境信息对鸟种判断很有帮助），
-/// 向外扩展 25% 可以保留更多环境线索，显著提升分类准确率。
+/// 常规裁剪保留背景，低置信结果再用更紧的鸟体裁剪复核。
 const CROP_PADDING_RATIO: f32 = 0.25;
+const TIGHT_PADDING_RATIO: f32 = 0.07;
+const REFINE_BELOW: f32 = 0.85;
 
-/// 裁剪图片中的检测框区域
-///
-/// bbox 坐标为 [0, 1] 归一化坐标，裁剪前先向外扩展 `CROP_PADDING_RATIO`
-/// 比例的 padding（受图片边界约束），以保留背景上下文信息。
 fn crop_bbox_region(img: &image::DynamicImage, bbox: &DetectionBox) -> image::DynamicImage {
+    crop_with_padding(img, bbox, CROP_PADDING_RATIO)
+}
+
+fn crop_with_padding(
+    img: &image::DynamicImage,
+    bbox: &DetectionBox,
+    padding: f32,
+) -> image::DynamicImage {
     let (img_w, img_h) = (img.width() as f32, img.height() as f32);
 
     // bbox 像素尺寸
@@ -153,8 +150,8 @@ fn crop_bbox_region(img: &image::DynamicImage, bbox: &DetectionBox) -> image::Dy
     let bbox_ph = (bbox.y2 - bbox.y1) * img_h;
 
     // 向外扩展 padding，clamp 到图片边界
-    let pad_x = bbox_pw * CROP_PADDING_RATIO;
-    let pad_y = bbox_ph * CROP_PADDING_RATIO;
+    let pad_x = bbox_pw * padding;
+    let pad_y = bbox_ph * padding;
 
     let x1 = (((bbox.x1 * img_w) - pad_x).floor().max(0.0) as u32).min(img.width());
     let y1 = (((bbox.y1 * img_h) - pad_y).floor().max(0.0) as u32).min(img.height());
@@ -225,105 +222,28 @@ fn softmax(logits: &[f32]) -> Vec<f32> {
     exps.iter().map(|&e| e / sum).collect()
 }
 
-/// 对单个裁剪区域执行分类推理，返回完整概率分布
-///
-/// 返回 `(probs, best_idx, best_conf)`，probs 为 softmax 后的概率向量。
-/// 用于分组内多帧概率平均融合，比单帧 argmax 投票更准确。
-///
-/// 当 `bbox` 为 `Some((min_lat, max_lat, min_lng, max_lng))` 时，在 softmax 后对概率向量应用地理过滤。
-fn classify_crop_with_probs(
-    crop: &image::DynamicImage,
-    bbox: Option<(f64, f64, f64, f64)>,
-    grid_path: Option<&Path>,
-) -> Option<(Vec<f32>, usize, f32)> {
-    let mut session_guard = CLASSIFIER_SESSION.lock().ok()?;
-    let session = session_guard.as_mut()?;
-
+fn classify_crop(crop: &image::DynamicImage, classes: usize) -> Option<Vec<f32>> {
     let (shape, data) = image_to_classifier_input(crop);
-
-    let input_tensor = ort::value::Tensor::from_array((shape, data)).ok()?;
-
-    let outputs = session.run(ort::inputs!["images" => input_tensor]).ok()?;
-
-    let output = outputs.get("output0")?;
-    let (_out_shape, out_data) = output.try_extract_tensor::<f32>().ok()?;
-
-    // 新模型输出原始 logits，需 softmax 转概率
-    let logits: Vec<f32> = out_data.to_vec();
-    let raw_probs = softmax(&logits);
-
-    // 有边界框时：同时计算过滤和不过滤的结果，取置信度更高的
-    // 原因：分布数据不完整时，正确鸟种可能不在当地列表中被错误清零，
-    // 此时不过滤的结果反而更准确
-    let (best_idx, best_prob) = if let (Some((min_lat, max_lat, min_lng, max_lng)), Some(gp)) = (bbox, grid_path) {
-        if let Some(local_species) = geo_filter::query_local_species_in_bbox(min_lat, max_lat, min_lng, max_lng, gp) {
-            log::info!(
-                "地理过滤已应用: ({:.1}~{:.1}°N, {:.1}~{:.1}°E) → {} 个当地物种",
-                min_lat, max_lat, min_lng, max_lng,
-                local_species.len()
-            );
-
-            // 不过滤：直接 argmax
-            let (raw_idx, &raw_prob) = raw_probs
-                .iter()
-                .enumerate()
-                .max_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))?;
-
-            // 过滤后：argmax
-            let mut filtered_probs = raw_probs.clone();
-            geo_filter::apply_geo_filter(&mut filtered_probs, &local_species);
-            let (filtered_idx, &filtered_prob) = filtered_probs
-                .iter()
-                .enumerate()
-                .max_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))?;
-
-            if filtered_prob >= raw_prob {
-                log::debug!(
-                    "采用过滤结果: {} ({:.1}%) > 原始 {} ({:.1}%)",
-                    filtered_idx,
-                    filtered_prob * 100.0,
-                    raw_idx,
-                    raw_prob * 100.0
-                );
-                (filtered_idx, filtered_prob)
-            } else {
-                log::debug!(
-                    "采用原始结果: {} ({:.1}%) > 过滤 {} ({:.1}%)",
-                    raw_idx,
-                    raw_prob * 100.0,
-                    filtered_idx,
-                    filtered_prob * 100.0
-                );
-                (raw_idx, raw_prob)
-            }
-        } else {
-            log::debug!("地理过滤: ({:.1}~{:.1}°N, {:.1}~{:.1}°E) 无网格数据，跳过过滤", min_lat, max_lat, min_lng, max_lng);
-            let (idx, &prob) = raw_probs
-                .iter()
-                .enumerate()
-                .max_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))?;
-            (idx, prob)
-        }
-    } else {
-        let (idx, &prob) = raw_probs
-            .iter()
-            .enumerate()
-            .max_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))?;
-        (idx, prob)
+    let input = ort::value::Tensor::from_array((shape, data)).ok()?;
+    let logits = {
+        // 只有 ONNX 推理需要独占 Session，缩放、归一化和后处理可以并行。
+        let mut guard = CLASSIFIER_SESSION.lock().ok()?;
+        let outputs = guard.as_mut()?.run(ort::inputs!["images" => input]).ok()?;
+        let (_, data) = outputs.get("output0")?.try_extract_tensor::<f32>().ok()?;
+        data.get(..classes)?.to_vec()
     };
-
-    Some((raw_probs, best_idx, best_prob))
+    logits
+        .iter()
+        .all(|x| x.is_finite())
+        .then(|| softmax(&logits))
 }
 
-/// 对单个裁剪区域执行分类推理（便捷包装，仅返回最佳结果）
-///
-/// 返回 (class_id_0indexed, confidence)，失败返回 None
-fn classify_crop(
-    crop: &image::DynamicImage,
-    bbox: Option<(f64, f64, f64, f64)>,
-    grid_path: Option<&Path>,
-) -> Option<(usize, f32)> {
-    classify_crop_with_probs(crop, bbox, grid_path).map(|(_, idx, prob)| (idx, prob))
+fn species_label(top: &[(usize, f32)]) -> Option<(String, f32)> {
+    let (idx, confidence) = top.first().copied()?;
+    if confidence < SPECIES_CONFIDENCE_THRESHOLD {
+        return None;
+    }
+    Some((lookup_species_name(idx)?, confidence))
 }
 
 /// 根据类别索引查找物种显示名称
@@ -445,308 +365,451 @@ pub fn resolve_geo_grid_path_from_resource_dir(resource_dir: &Path) -> PathBuf {
         .join("species_grid_1deg.json.gz")
 }
 
-/// 对检测到的鸟类区域执行物种分类
-///
-/// 逐一对 `bboxes` 中的检测框裁剪并分类，填充 `species_name` 和 `species_confidence`。
-/// Best-effort：任何步骤失败仅 log warn，不影响主流水线。
-///
-/// # 参数
-/// - `image_path`: 待分类的图片路径
-/// - `bboxes`: 检测框列表（会被原地修改）
-/// - `model_path`: 分类器模型路径（显式路径或 None 自动查找）
-/// - `db_path`: 物种数据库路径（显式路径或 None 自动查找）
-/// - `bbox`: 可选的边界框 (min_lat, max_lat, min_lng, max_lng)，有值时应用地理过滤
-/// - `grid_path`: 地理过滤网格数据路径，有值时用于地理过滤
-pub fn classify_detections(
-    image_path: &Path,
-    bboxes: &mut Vec<DetectionBox>,
-    model_path: Option<&Path>,
-    db_path: Option<&Path>,
-    bbox: Option<(f64, f64, f64, f64)>,
-    grid_path: Option<&Path>,
-) -> Result<(), AppError> {
-    if bboxes.is_empty() {
-        return Ok(());
-    }
-
-    // 解析路径
-    let (resolved_model, resolved_db) = get_classifier_paths(model_path, db_path)?;
-
-    // 懒加载模型和数据库
-    load_classifier_model(&resolved_model)?;
-    load_species_database(&resolved_db)?;
-
-    // 加载图片
-    let img = match image::open(image_path) {
-        Ok(img) => img,
-        Err(e) => {
-            log::warn!("分类器无法加载图片 {}: {}", image_path.display(), e);
-            return Ok(()); // best-effort
-        }
-    };
-
-    // 对每个 bbox 分类
-    for detection_bbox in bboxes.iter_mut() {
-        let crop = crop_bbox_region(&img, detection_bbox);
-
-        match classify_crop(&crop, bbox, grid_path) {
-            Some((class_idx, confidence)) => {
-                if confidence < SPECIES_CONFIDENCE_THRESHOLD {
-                    log::debug!("分类置信度过低 ({:.1}%)，跳过物种标注", confidence * 100.0);
-                    continue;
-                }
-
-                match lookup_species_name(class_idx) {
-                    Some(name) => {
-                        log::debug!("鸟种分类: {} (置信度 {:.1}%)", name, confidence * 100.0);
-                        detection_bbox.species_name = Some(name);
-                        detection_bbox.species_confidence = Some(confidence);
-                    }
-                    None => {
-                        log::warn!("类别索引 {} 在物种数据库中未找到", class_idx);
-                    }
-                }
-            }
-            None => {
-                log::debug!("单个 bbox 分类推理失败，跳过");
-            }
-        }
-    }
-
-    Ok(())
+fn open_image(path: &Path) -> Result<image::DynamicImage, AppError> {
+    image::open(path)
+        .map_err(|e| AppError::ImageProcessError(format!("无法加载图片 {}: {}", path.display(), e)))
 }
 
-// ─── 分组内多帧融合投票 ────────────────────────────────────
+/// 分块阶段已要求检测分数 ≥ 0.60。复核时只用尚未施加地域权重的视觉概率。
+const TILE_MIN_VISUAL: f32 = 0.25;
+const WEAK_MIN_VISUAL: f32 = 0.70;
 
-/// 分组内单张图片的分类结果（用于投票聚合）
-struct FrameClassification {
-    /// 该图各 bbox 的概率分布（每个 bbox 一个 Vec<f32>）
-    prob_vectors: Vec<Vec<f32>>,
+#[derive(Debug, Clone, PartialEq)]
+struct VisualScores {
+    raw: Vec<f32>,
+    tight: Option<TightCrop>,
 }
 
-/// 对同组内多张图的分类结果执行概率平均融合
-///
-/// 核心思路：同一分组的图片拍摄的是同一只鸟，多帧概率取平均后 argmax，
-/// 可以抵消单帧的角度/遮挡误判，比逐帧独立分类更准确。
-///
-/// 融合流程：
-/// 1. 收集同组内所有图片的分类概率向量
-/// 2. 对每个 bbox 位置，将所有帧的概率向量逐元素取平均
-/// 3. 在平均概率上取 argmax 得到最终物种
-/// 4. 用融合结果覆盖各 bbox 的 species_name 和 species_confidence
-///
-/// # 参数
-/// - `image_paths_and_bboxes`: 同组内各图片的 (路径, bboxes) 列表
-/// - `model_path`: 分类器模型路径
-/// - `db_path`: 物种数据库路径
-/// - `bbox`: 可选的边界框 (min_lat, max_lat, min_lng, max_lng)，有值时在融合后应用地理过滤
-/// - `grid_path`: 地理过滤网格数据路径
-///
-/// # 返回
-/// 融合后的 (species_name, confidence) 列表，每个 bbox 位置一个。
-/// 失败返回空 Vec（best-effort，不阻断主流程）。
-pub fn classify_group_with_fusion(
-    image_paths_and_bboxes: &mut [(&Path, &mut Vec<DetectionBox>)],
-    model_path: Option<&Path>,
-    db_path: Option<&Path>,
-    bbox: Option<(f64, f64, f64, f64)>,
-    grid_path: Option<&Path>,
-) -> Result<(), AppError> {
-    if image_paths_and_bboxes.is_empty() {
-        return Ok(());
+impl VisualScores {
+    fn close_score(&self, id: usize) -> Option<f32> {
+        self.tight.as_ref()?.score(id)
+    }
+}
+
+/// 概率与检测框一一对应。推理失败保留空位，避免后面的鸟错位。
+#[derive(Default)]
+pub struct ClassifiedFrame {
+    pub bboxes: Vec<DetectionBox>,
+    probabilities: Vec<Option<VisualScores>>,
+}
+
+impl ClassifiedFrame {
+    pub fn new(mut bboxes: Vec<DetectionBox>) -> Self {
+        // 重分类时即使低于阈值或模型不可用，也不能继续显示旧地域的鸟名。
+        for b in &mut bboxes {
+            b.species_name = None;
+            b.species_confidence = None;
+        }
+        Self {
+            bboxes,
+            probabilities: Vec::new(),
+        }
     }
 
-    // 解析路径并懒加载模型
-    let (resolved_model, resolved_db) = get_classifier_paths(model_path, db_path)?;
-    load_classifier_model(&resolved_model)?;
-    load_species_database(&resolved_db)?;
-
-    // 取第一张图的 bbox 数量作为参考（同组图片通常检测到相同数量的鸟）
-    let num_bboxes = image_paths_and_bboxes
-        .first()
-        .map(|(_, bboxes)| bboxes.len())
-        .unwrap_or(0);
-
-    if num_bboxes == 0 {
-        return Ok(());
+    /// 仅用于新检测的单个弱候选。地域和连拍信息不能把背景提升为有效鸟框。
+    fn verify_candidate(&mut self, min_visual: f32) {
+        let confirmed = self
+            .probabilities
+            .first()
+            .and_then(Option::as_ref)
+            .is_some_and(|probs| probs.raw.iter().any(|&p| p >= min_visual));
+        if !confirmed {
+            self.bboxes.clear();
+            self.probabilities.clear();
+        }
     }
 
-    // 1. 收集所有帧的分类概率向量
-    let mut frame_results: Vec<FrameClassification> = Vec::new();
-
-    for (image_path, bboxes) in &mut *image_paths_and_bboxes {
-        let img = match image::open(&**image_path) {
-            Ok(img) => img,
-            Err(e) => {
-                log::debug!("分组投票: 无法加载图片 {}: {}", image_path.display(), e);
-                continue;
+    /// 首次分析只解码一次中图。返回值表示是否通过分块补检找回了主鸟。
+    pub fn detect_and_classify(
+        &mut self,
+        image_path: &Path,
+        detector_path: Option<&Path>,
+        model_path: Option<&Path>,
+        db_path: Option<&Path>,
+        ranking: &SpeciesRanking,
+        cancelled: &AtomicBool,
+    ) -> Result<bool, AppError> {
+        let img = open_image(image_path)?;
+        let (boxes, weak) =
+            bird_detection::detect_birds(&img, detector_path)?.into_classification_input();
+        *self = Self::new(boxes);
+        if cancelled.load(Ordering::Acquire) {
+            return Err(AppError::Cancelled);
+        }
+        if !self.bboxes.is_empty() {
+            let result = self.classify_image(&img, model_path, db_path, ranking);
+            if weak {
+                self.verify_candidate(WEAK_MIN_VISUAL);
             }
+            // 模型出错时保留整图强框，不发布未经复核的候选。
+            result?;
+            if !self.bboxes.is_empty() {
+                return Ok(false);
+            }
+        }
+        let Some(bbox) = bird_detection::tiled_candidate(&img, cancelled)? else {
+            return Ok(false);
         };
+        if cancelled.load(Ordering::Acquire) {
+            return Err(AppError::Cancelled);
+        }
+        // 局部检测可能把枝叶和昆虫放大成高分框。用原图坐标裁剪，先验不参与确认。
+        *self = Self::new(vec![bbox]);
+        let result = self.classify_image(&img, model_path, db_path, ranking);
+        self.verify_candidate(TILE_MIN_VISUAL);
+        result?;
+        Ok(!self.bboxes.is_empty())
+    }
 
-        let mut frame_cls = FrameClassification {
-            prob_vectors: Vec::new(),
-        };
+    /// 切换地域和命中缓存时直接使用已有检测框，不重新补检。
+    pub fn classify(
+        &mut self,
+        image_path: &Path,
+        model_path: Option<&Path>,
+        db_path: Option<&Path>,
+        ranking: &SpeciesRanking,
+    ) -> Result<(), AppError> {
+        if self.bboxes.is_empty() {
+            return Ok(());
+        }
+        self.classify_image(&open_image(image_path)?, model_path, db_path, ranking)
+    }
 
-        for bbox in bboxes.iter() {
-            let crop = crop_bbox_region(&img, bbox);
-            // 融合阶段不在单帧分类时应用地理过滤，而在融合后统一应用
-            match classify_crop_with_probs(&crop, None, None) {
-                Some((probs, _, _)) => frame_cls.prob_vectors.push(probs),
-                None => {
-                    log::debug!("分组投票: 单帧 bbox 分类失败，跳过");
+    fn classify_image(
+        &mut self,
+        img: &image::DynamicImage,
+        model_path: Option<&Path>,
+        db_path: Option<&Path>,
+        ranking: &SpeciesRanking,
+    ) -> Result<(), AppError> {
+        let (model, db) = get_classifier_paths(model_path, db_path)?;
+        load_classifier_model(&model)?;
+        load_species_database(&db)?;
+        let classes = SPECIES_DATABASE
+            .lock()
+            .ok()
+            .and_then(|db| db.as_ref().map(Vec::len))
+            .ok_or_else(|| AppError::ClassificationFailed("无法读取物种库".into()))?;
+
+        self.probabilities = self
+            .bboxes
+            .iter_mut()
+            .map(|bbox| {
+                if bbox.area() <= 0.0 {
+                    return None;
                 }
-            }
+                let crop = crop_bbox_region(img, bbox);
+                let mut probs = classify_crop(&crop, classes)?;
+                let mut detail = None;
+                if !probs.iter().any(|&p| p >= REFINE_BELOW) {
+                    let tight = crop_with_padding(img, bbox, TIGHT_PADDING_RATIO);
+                    if (tight.width(), tight.height()) != (crop.width(), crop.height()) {
+                        if let Some(second) = classify_crop(&tight, classes) {
+                            for (p, q) in probs.iter_mut().zip(&second) {
+                                *p = (*p + q) * 0.5;
+                            }
+                            detail = Some(second);
+                        }
+                    }
+                }
+                let mut top = ranking.candidates(&probs);
+                let scores = VisualScores {
+                    raw: probs,
+                    tight: detail.as_deref().and_then(|v| TightCrop::capture(&top, v)),
+                };
+                ranking.review(&mut top, &scores.raw, |id| scores.close_score(id));
+                if let Some((name, confidence)) = species_label(&top) {
+                    bbox.species_name = Some(name);
+                    bbox.species_confidence = Some(confidence);
+                }
+                Some(scores)
+            })
+            .collect();
+        if self
+            .bboxes
+            .iter()
+            .zip(&self.probabilities)
+            .any(|(b, p)| b.area() > 0.0 && p.is_none())
+        {
+            return Err(AppError::ClassificationFailed("部分检测框推理失败".into()));
         }
-
-        if !frame_cls.prob_vectors.is_empty() {
-            frame_results.push(frame_cls);
-        }
+        Ok(())
     }
+}
 
-    // 至少需要 1 帧有效结果
-    if frame_results.is_empty() {
-        log::debug!("分组投票: 所有帧分类均失败，跳过融合");
-        return Ok(());
-    }
+/// 仅连接相邻帧中双方都只有一个合理匹配的框。检测置信度次序不代表鸟的身份。
+fn unique_overlap(bbox: &DetectionBox, candidates: &[DetectionBox]) -> Option<usize> {
+    const MIN_IOU: f32 = 0.30;
+    let mut matches = candidates
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| bbox.iou(b) >= MIN_IOU);
+    let (index, _) = matches.next()?;
+    matches.next().is_none().then_some(index)
+}
 
-    // 2. 对每个 bbox 位置执行概率平均融合
-    let num_classes = frame_results[0].prob_vectors[0].len();
-
-    for bbox_idx in 0..num_bboxes {
-        // 收集该 bbox 位置在各帧中的概率向量
-        let mut fused_probs = vec![0.0f32; num_classes];
-        let mut valid_frame_count = 0usize;
-
-        for frame in &frame_results {
-            if bbox_idx >= frame.prob_vectors.len() {
+fn matched_tracks(frames: &[ClassifiedFrame]) -> Vec<Vec<(usize, usize)>> {
+    let mut tracks: Vec<Vec<(usize, usize)>> = Vec::new();
+    let mut previous = Vec::new();
+    for (i, frame) in frames.iter().enumerate() {
+        let mut current = vec![None; frame.bboxes.len()];
+        for (j, bbox) in frame.bboxes.iter().enumerate() {
+            if !matches!(frame.probabilities.get(j), Some(Some(_))) {
                 continue;
             }
-            let probs = &frame.prob_vectors[bbox_idx];
-            if probs.len() != num_classes {
-                continue;
-            }
-            for (i, p) in probs.iter().enumerate() {
-                fused_probs[i] += p;
-            }
-            valid_frame_count += 1;
+            let matched = i.checked_sub(1).and_then(|prev| {
+                let boxes = &frames[prev].bboxes;
+                let k = unique_overlap(bbox, boxes)?;
+                if unique_overlap(&boxes[k], &frame.bboxes) != Some(j) {
+                    return None;
+                }
+                previous[k]
+            });
+            let track = matched.unwrap_or_else(|| {
+                tracks.push(Vec::new());
+                tracks.len() - 1
+            });
+            tracks[track].push((i, j));
+            current[j] = Some(track);
         }
+        previous = current;
+    }
+    tracks
+}
 
-        if valid_frame_count == 0 {
+/// 使用单帧阶段的原始概率。只回写参与融合的框，遮挡或漏检时断开轨迹。
+pub fn fuse_group(frames: &mut [ClassifiedFrame], ranking: &SpeciesRanking) {
+    for track in matched_tracks(frames) {
+        if track.len() < 2 {
             continue;
         }
-
-        // 取平均
-        let scale = 1.0 / valid_frame_count as f32;
-        for p in fused_probs.iter_mut() {
-            *p *= scale;
-        }
-
-        // 融合后地理过滤：同时比较过滤和不过滤的结果，取置信度更高的
-        let (best_idx, best_prob) = if let (Some((min_lat, max_lat, min_lng, max_lng)), Some(gp)) = (bbox, grid_path) {
-            if let Some(local_species) = geo_filter::query_local_species_in_bbox(min_lat, max_lat, min_lng, max_lng, gp) {
-                log::info!(
-                    "融合后地理过滤: ({:.1}~{:.1}°N, {:.1}~{:.1}°E) → {} 个当地物种",
-                    min_lat, max_lat, min_lng, max_lng,
-                    local_species.len()
-                );
-
-                // 不过滤：直接 argmax
-                let (raw_idx, &raw_prob) = fused_probs
-                    .iter()
-                    .enumerate()
-                    .max_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
-                    .unwrap_or((0, &0.0));
-
-                // 过滤后：argmax
-                let mut filtered_probs = fused_probs.clone();
-                geo_filter::apply_geo_filter(&mut filtered_probs, &local_species);
-                let (filtered_idx, &filtered_prob) = filtered_probs
-                    .iter()
-                    .enumerate()
-                    .max_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
-                    .unwrap_or((0, &0.0));
-
-                if filtered_prob >= raw_prob {
-                    log::debug!(
-                        "融合采用过滤结果: bbox {} → cls {} ({:.1}%) > 原始 cls {} ({:.1}%)",
-                        bbox_idx,
-                        filtered_idx,
-                        filtered_prob * 100.0,
-                        raw_idx,
-                        raw_prob * 100.0
-                    );
-                    (filtered_idx, filtered_prob)
-                } else {
-                    log::debug!(
-                        "融合采用原始结果: bbox {} → cls {} ({:.1}%) > 过滤 cls {} ({:.1}%)",
-                        bbox_idx,
-                        raw_idx,
-                        raw_prob * 100.0,
-                        filtered_idx,
-                        filtered_prob * 100.0
-                    );
-                    (raw_idx, raw_prob)
-                }
-            } else {
-                fused_probs
-                    .iter()
-                    .enumerate()
-                    .max_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
-                    .map(|(idx, &prob)| (idx, prob))
-                    .unwrap_or((0, 0.0))
+        let mut sum = Vec::<f32>::new();
+        for &(i, j) in &track {
+            let probs = &frames[i].probabilities[j].as_ref().unwrap().raw;
+            if sum.is_empty() {
+                sum.resize(probs.len(), 0.0);
             }
-        } else {
-            fused_probs
-                .iter()
-                .enumerate()
-                .max_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
-                .map(|(idx, &prob)| (idx, prob))
-                .unwrap_or((0, 0.0))
+            for (acc, p) in sum.iter_mut().zip(probs) {
+                *acc += p;
+            }
+        }
+        for p in &mut sum {
+            *p /= track.len() as f32;
+        }
+        let mut top = ranking.candidates(&sum);
+        // 只有整条轨迹都包含该类别的紧裁剪证据时，才按类别 ID 求均值。
+        ranking.review(&mut top, &sum, |id| {
+            let total = track.iter().try_fold(0.0, |total, &(i, j)| {
+                Some(total + frames[i].probabilities[j].as_ref()?.close_score(id)?)
+            })?;
+            Some(total / track.len() as f32)
+        });
+        let Some((name, confidence)) = species_label(&top) else {
+            continue;
         };
-
-        if best_prob < SPECIES_CONFIDENCE_THRESHOLD {
-            log::debug!(
-                "分组投票: bbox {} 融合置信度过低 ({:.1}%)",
-                bbox_idx,
-                best_prob * 100.0
-            );
+        // 位置重叠的鸟也可能换位。若单帧已明确指向另一种鸟，保留整段原判。
+        if track.iter().any(|&(i, j)| {
+            let b = &frames[i].bboxes[j];
+            b.species_confidence.is_some_and(|c| c >= 0.5)
+                && b.species_name.as_deref() != Some(name.as_str())
+        }) {
             continue;
         }
-
-        // 查找物种名
-        let species_name = match lookup_species_name(best_idx) {
-            Some(name) => name,
-            None => {
-                log::warn!("分组投票: 类别索引 {} 在物种数据库中未找到", best_idx);
-                continue;
-            }
-        };
-
-        log::info!(
-            "分组投票: bbox {} → {} (融合置信度 {:.1}%, {} 帧参与)",
-            bbox_idx,
-            species_name,
-            best_prob * 100.0,
-            valid_frame_count,
-        );
-
-        // 3. 将融合结果回写到所有图片的对应 bbox
-        for (_image_path, bboxes) in &mut *image_paths_and_bboxes {
-            if bbox_idx < bboxes.len() {
-                bboxes[bbox_idx].species_name = Some(species_name.clone());
-                bboxes[bbox_idx].species_confidence = Some(best_prob);
-            }
+        for (i, j) in track {
+            let b = &mut frames[i].bboxes[j];
+            b.species_name = Some(name.clone());
+            b.species_confidence = Some(confidence);
         }
     }
-
-    Ok(())
 }
+
+#[cfg(test)]
+mod evaluation;
 
 // ─── 单元测试 ────────────────────────────────────
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn frame(boxes: &[(f32, Option<f32>)]) -> ClassifiedFrame {
+        load_species_database(Path::new("resources/models/species_database.json")).unwrap();
+        let mut frame = ClassifiedFrame::default();
+        for &(x, p) in boxes {
+            let mut b = DetectionBox::new(x, 0.1, x + 0.2, 0.4, 0.95);
+            let probs = p.map(|p| vec![p, 1.0 - p]);
+            if let Some((name, confidence)) = probs
+                .as_deref()
+                .and_then(|p| species_label(&SpeciesRanking::default().candidates(p)))
+            {
+                b.species_name = Some(name);
+                b.species_confidence = Some(confidence);
+            }
+            frame.bboxes.push(b);
+            frame
+                .probabilities
+                .push(probs.map(|raw| VisualScores { raw, tight: None }));
+        }
+        frame
+    }
+
+    #[test]
+    fn fusion_follows_birds_when_confidence_order_changes() {
+        let mut frames = [
+            frame(&[]),
+            frame(&[(0.1, Some(0.95)), (0.6, Some(0.10))]),
+            frame(&[(0.61, Some(0.30)), (0.12, Some(0.55))]),
+        ];
+        fuse_group(&mut frames, &SpeciesRanking::default());
+        for (i, j, expected) in [(1, 0, 0.75), (2, 1, 0.75), (1, 1, 0.80), (2, 0, 0.80)] {
+            assert!((frames[i].bboxes[j].species_confidence.unwrap() - expected).abs() < 1e-6);
+        }
+        assert_ne!(
+            frames[1].bboxes[0].species_name,
+            frames[1].bboxes[1].species_name
+        );
+    }
+
+    #[test]
+    fn failed_predictions_do_not_shift_boxes_or_bridge_gaps() {
+        let mut frames = [
+            frame(&[(0.1, Some(0.95)), (0.6, Some(0.1))]),
+            frame(&[(0.1, None), (0.6, Some(0.3))]),
+            frame(&[]),
+            frame(&[(0.1, Some(0.7))]),
+        ];
+        fuse_group(&mut frames, &SpeciesRanking::default());
+        assert_eq!(frames[0].bboxes[0].species_confidence, Some(0.95));
+        assert!(frames[1].bboxes[0].species_name.is_none());
+        assert!((frames[1].bboxes[1].species_confidence.unwrap() - 0.8).abs() < 1e-6);
+        assert_eq!(frames[3].bboxes[0].species_confidence, Some(0.7));
+    }
+
+    #[test]
+    fn ambiguous_overlap_and_conflicting_species_keep_individual_predictions() {
+        let mut frames = [
+            frame(&[(0.1, Some(0.99)), (0.6, Some(0.1))]),
+            frame(&[(0.1, Some(0.1)), (0.54, Some(0.3)), (0.66, Some(0.4))]),
+        ];
+        let original: Vec<_> = frames.iter().map(|f| f.bboxes.clone()).collect();
+        fuse_group(&mut frames, &SpeciesRanking::default());
+        assert_eq!(frames[0].bboxes, original[0]);
+        assert_eq!(frames[1].bboxes, original[1]);
+    }
+
+    #[test]
+    fn provincial_review_uses_the_original_track_probabilities() {
+        let mut frames = [frame(&[(0.1, None)]), frame(&[(0.1, None)])];
+        let mut raw = vec![0.; 10964];
+        raw[9090] = 0.87;
+        raw[9091] = 0.13;
+        for f in &mut frames {
+            f.probabilities[0] = Some(VisualScores {
+                raw: raw.clone(),
+                tight: None,
+            });
+        }
+        let national = SpeciesRanking::new(&[], true);
+        assert_eq!(national.candidates(&raw)[0].0, 9090);
+        let province = national.with_region(Some((20.2, 25.5, 109.7, 117.3)));
+        fuse_group(&mut frames, &province);
+        for f in &frames {
+            assert_eq!(f.bboxes[0].species_name, lookup_species_name(9091));
+            assert_eq!(f.probabilities[0].as_ref().unwrap().raw, raw);
+        }
+    }
+
+    #[test]
+    fn fused_review_averages_raw_scores_and_requires_tight_evidence_across_the_track() {
+        let ranking = SpeciesRanking::new(&[], true);
+        let mut group = [frame(&[(0.1, None)]), frame(&[(0.1, None)])];
+        for (i, frame) in group.iter_mut().enumerate() {
+            let mut raw = vec![0.; 10964];
+            raw[6364] = if i == 0 { 0.58 } else { 0.39 };
+            raw[6365] = 0.37;
+            raw[6369] = 1. - raw[6364] - raw[6365];
+            let mut tight = raw.clone();
+            tight[6364] = 0.12;
+            tight[6365] = 0.66;
+            let top = ranking.candidates(&raw);
+            let detail = TightCrop::capture(&top, &tight);
+            frame.probabilities[0] = Some(VisualScores { raw, tight: detail });
+        }
+        let before = group[0].probabilities.clone();
+        fuse_group(&mut group, &ranking);
+        assert_eq!(group[0].bboxes[0].species_name, lookup_species_name(6365));
+        assert_eq!(group[0].probabilities, before);
+        group[1].probabilities[0].as_mut().unwrap().tight = None;
+        for f in &mut group {
+            f.bboxes[0].species_confidence = None;
+        }
+        fuse_group(&mut group, &ranking);
+        assert_eq!(group[0].bboxes[0].species_name, lookup_species_name(6364));
+    }
+
+    #[test]
+    fn region_applies_once_to_mean_and_keeps_visual_probabilities() {
+        let mut frames = [frame(&[(0.1, Some(0.70))]), frame(&[(0.1, Some(0.9))])];
+        let before = frames[0].probabilities.clone();
+        let ranking = SpeciesRanking::new(&[0], false);
+        fuse_group(&mut frames, &ranking);
+        let (_, expected) = ranking.candidates(&[0.80, 0.20])[0];
+        assert!((frames[1].bboxes[0].species_confidence.unwrap() - expected).abs() < 1e-6);
+        assert_eq!(frames[0].probabilities, before);
+    }
+
+    #[test]
+    fn tiled_candidate_needs_raw_class_confidence_and_never_keeps_an_unverified_box() {
+        let mut uncertain = ClassifiedFrame::new(vec![DetectionBox::new(0.3, 0.3, 0.4, 0.4, 0.88)]);
+        uncertain.bboxes[0].species_confidence = Some(0.90);
+        uncertain.probabilities = vec![Some(VisualScores {
+            raw: vec![0.20; 5],
+            tight: None,
+        })];
+        uncertain.verify_candidate(TILE_MIN_VISUAL);
+        assert!(uncertain.bboxes.is_empty() && uncertain.probabilities.is_empty());
+        let mut accepted = ClassifiedFrame::new(vec![DetectionBox::new(0.3, 0.3, 0.4, 0.4, 0.65)]);
+        accepted.probabilities = vec![Some(VisualScores {
+            raw: vec![0.25; 4],
+            tight: None,
+        })];
+        accepted.verify_candidate(TILE_MIN_VISUAL);
+        assert_eq!(accepted.bboxes[0].confidence, 0.65);
+    }
+
+    #[test]
+    fn weak_candidate_requires_visual_support_even_with_a_strong_regional_label() {
+        let mut weak = frame(&[(0.1, Some(0.69))]);
+        weak.bboxes[0].species_confidence = Some(0.94);
+        weak.verify_candidate(0.70);
+        assert!(weak.bboxes.is_empty() && weak.probabilities.is_empty());
+        let mut accepted = frame(&[(0.1, Some(0.70))]);
+        accepted.verify_candidate(0.70);
+        assert_eq!(accepted.bboxes.len(), 1);
+        let mut failed = ClassifiedFrame::new(accepted.bboxes);
+        failed.verify_candidate(0.70);
+        assert!(failed.bboxes.is_empty());
+    }
+
+    #[test]
+    fn reclassification_drops_stale_species_on_failure_or_abstention() {
+        let old = frame(&[(0.1, Some(0.95))]);
+        let mut new = ClassifiedFrame::new(old.bboxes);
+        assert!(new
+            .classify(
+                Path::new("missing.jpg"),
+                None,
+                None,
+                &SpeciesRanking::default()
+            )
+            .is_err());
+        assert_eq!(new.bboxes[0].species_name, None);
+        assert_eq!(new.bboxes[0].species_confidence, None);
+        assert_eq!(
+            species_label(&SpeciesRanking::default().candidates(&[0.05; 20])),
+            None
+        );
+    }
 
     // ── SpeciesEntry 测试 ──
 
@@ -1050,13 +1113,11 @@ mod tests {
 
     #[test]
     fn test_classify_detections_empty_bboxes() {
-        let result = classify_detections(
+        let result = ClassifiedFrame::default().classify(
             Path::new("nonexistent.jpg"),
-            &mut vec![],
             None,
             None,
-            None,
-            None,
+            &SpeciesRanking::default(),
         );
         // 空 bboxes 直接返回 Ok，不需要路径存在
         assert!(result.is_ok());
@@ -1071,11 +1132,11 @@ mod tests {
         assert!(db.to_string_lossy().contains("species_database.json"));
     }
 
-    // ── QDQ 量化模型加载测试 ──
+    // ── 量化模型加载测试 ──
 
     #[test]
-    fn test_load_qdq_quantized_model() {
-        // 验证 QDQ 格式（DynamicQuantizeLinear + ConvInteger）的 INT8 量化模型
+    fn test_load_quantized_model() {
+        // 验证 随包的 INT8 量化模型
         // 能否被 Rust ort crate 正常加载和推理
         let model_path = Path::new("resources/models/bird_classifier.onnx");
         if !model_path.exists() {
@@ -1094,12 +1155,12 @@ mod tests {
                 let input_info = &sess.inputs()[0];
                 let output_info = &sess.outputs()[0];
                 println!(
-                    "QDQ 模型加载成功! 输入: {}, 输出: {}",
+                    "量化模型加载成功! 输入: {}, 输出: {}",
                     input_info.name(),
                     output_info.name()
                 );
 
-                // 构造全零输入进行推理测试（与 classify_crop_with_probs 相同的 API）
+                // 构造全零输入进行推理测试（与 classify_crop 相同的 API）
                 let shape = vec![1i64, 3, 224, 224];
                 let data = vec![0.0f32; 3 * 224 * 224];
                 let input_tensor =
@@ -1114,9 +1175,15 @@ mod tests {
                     .expect("提取输出 tensor 失败");
                 println!("推理成功! 输出形状: {:?}", out_shape);
                 assert_eq!(out_data.len(), 11000);
+                let db: Vec<SpeciesEntry> = serde_json::from_str(
+                    &std::fs::read_to_string("resources/models/species_database.json").unwrap(),
+                )
+                .unwrap();
+                assert_eq!(db.len(), 10964);
+                assert!(db.iter().enumerate().all(|(idx, e)| e.class_id == idx + 1));
             }
             Err(e) => {
-                panic!("QDQ 模型加载失败: {}", e);
+                panic!("量化模型加载失败: {}", e);
             }
         }
     }

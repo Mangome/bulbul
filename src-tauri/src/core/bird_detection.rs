@@ -6,9 +6,9 @@
 //! 1. 加载 ONNX 模型（首次缓存到内存）
 //! 2. Letterbox 等比缩放输入图片到 640×640
 //! 3. YOLOv8s 推理获得原始检测框
-//! 4. NMS 非极大值抑制过滤重叠框
-//! 5. 置信度阈值过滤（< 0.70 移除）
-//! 6. 坐标反归一化回原始图片相对坐标 [0, 1]
+//! 4. 坐标反归一化回原始图片相对坐标 [0, 1]
+//! 5. 对分数 ≥ 0.70 的框执行 NMS，若无则交给分类器复核一个弱候选
+//! 6. 仍未确认时，在有额外分辨率的中图上进行重叠分块补检
 //!
 //! 模型输出: [1, 5, 8400] — 1 类别 (bird), 5 = cx + cy + w + h + conf
 //!
@@ -25,6 +25,9 @@ const INPUT_SIZE: u32 = 640;
 
 /// 置信度阈值
 const CONFIDENCE_THRESHOLD: f32 = 0.70;
+const CANDIDATE_THRESHOLD: f32 = 0.20;
+const TILE_MIN_CONFIDENCE: f32 = 0.60;
+const TILE_MAX_AREA: f32 = 0.12;
 
 /// NMS IoU 阈值
 const NMS_IOU_THRESHOLD: f32 = 0.45;
@@ -101,6 +104,34 @@ impl DetectionBox {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DetectionResult {
     pub bboxes: Vec<DetectionBox>,
+    /// 无常规检测时，最多保留一个待分类器复核的候选，不对外发布。
+    #[serde(skip)]
+    candidate: Option<DetectionBox>,
+}
+
+impl DetectionResult {
+    fn from_candidates(bboxes: Vec<DetectionBox>) -> Self {
+        let mut valid = bboxes;
+        valid.retain(|b| b.area() > 0.0);
+        let best = valid
+            .iter()
+            .max_by(|a, b| a.confidence.total_cmp(&b.confidence));
+        let candidate = best
+            .filter(|b| (CANDIDATE_THRESHOLD..CONFIDENCE_THRESHOLD).contains(&b.confidence))
+            .cloned();
+        let strong = filter_by_confidence(valid, CONFIDENCE_THRESHOLD);
+        Self {
+            bboxes: nms(strong, NMS_IOU_THRESHOLD),
+            candidate,
+        }
+    }
+
+    pub fn into_classification_input(self) -> (Vec<DetectionBox>, bool) {
+        match self.candidate {
+            Some(bbox) => (vec![bbox], true),
+            None => (self.bboxes, false),
+        }
+    }
 }
 
 // ─── ONNX 模型缓存（线程安全） ────────────────────────────────────
@@ -243,7 +274,7 @@ fn parse_yolov8_output(
         // 单类别模型: 置信度在 feature index 4
         let conf = data[4 * num_detections + i];
 
-        if conf < CONFIDENCE_THRESHOLD {
+        if !conf.is_finite() || conf < CANDIDATE_THRESHOLD {
             continue;
         }
 
@@ -407,36 +438,104 @@ pub fn resolve_model_path_from_resource_dir(resource_dir: &Path) -> PathBuf {
         .join("bird_detector.onnx")
 }
 
-/// 检测图片中的鸟
-///
-/// 返回检测到的鸟类框的列表（相对坐标 [0, 1]），按置信度降序排列
-///
-/// # 参数
-/// - `image_path`: 待检测的图片路径
-/// - `model_path`: 可选的模型文件路径（生产环境应传入 Tauri resource_dir 解析的路径）
-pub fn detect_birds(
-    image_path: &Path,
+/// 将解码后的中图同时用于整图检测、分块和分类，避免重复读取。
+pub(super) fn detect_birds(
+    img: &image::DynamicImage,
     model_path: Option<&Path>,
 ) -> Result<DetectionResult, AppError> {
-    let resolved = get_model_path(model_path)?;
-    load_model(&resolved)?;
+    load_model(&get_model_path(model_path)?)?;
+    let letterbox = letterbox_resize(img);
+    let bboxes = run_inference(
+        &letterbox.canvas,
+        &letterbox,
+        img.width() as f32,
+        img.height() as f32,
+    )?;
+    Ok(DetectionResult::from_candidates(bboxes))
+}
 
-    let img = image::open(image_path)
-        .map_err(|e| AppError::ImageProcessError(format!("无法加载图片: {}", e)))?;
+/// 仅在常规检测和整图弱框复核都未命中时启用。每块覆盖长宽的 60%，
+/// 两侧重叠 20% 的原图，避免把画面中央的小鸟切在四块的交界处。
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Tile {
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+}
 
-    let (orig_w, orig_h) = (img.width() as f32, img.height() as f32);
+fn search_tiles(width: u32, height: u32) -> Vec<Tile> {
+    if width.max(height) <= INPUT_SIZE || width.min(height) < 8 {
+        return Vec::new();
+    }
+    let w = width.saturating_mul(3).div_ceil(5);
+    let h = height.saturating_mul(3).div_ceil(5);
+    let mut tiles = Vec::with_capacity(4);
+    for y in [0, height - h] {
+        for x in [0, width - w] {
+            tiles.push(Tile {
+                x,
+                y,
+                width: w,
+                height: h,
+            });
+        }
+    }
+    tiles
+}
 
-    let letterbox = letterbox_resize(&img);
+impl Tile {
+    fn project(self, bbox: &DetectionBox, width: u32, height: u32) -> Option<DetectionBox> {
+        if bbox.confidence < TILE_MIN_CONFIDENCE {
+            return None;
+        }
+        // 贴近内部切边的框可能只包含半只鸟。画面本身的边缘允许截断。
+        if (self.x > 0 && bbox.x1 <= 0.01)
+            || (self.y > 0 && bbox.y1 <= 0.01)
+            || (self.x + self.width < width && bbox.x2 >= 0.99)
+            || (self.y + self.height < height && bbox.y2 >= 0.99)
+        {
+            return None;
+        }
+        let map_x = |v| (self.x as f32 + v * self.width as f32) / width as f32;
+        let map_y = |v| (self.y as f32 + v * self.height as f32) / height as f32;
+        let b = DetectionBox::new(
+            map_x(bbox.x1),
+            map_y(bbox.y1),
+            map_x(bbox.x2),
+            map_y(bbox.y2),
+            bbox.confidence,
+        );
+        (b.area() > 0.0 && b.area() <= TILE_MAX_AREA).then_some(b)
+    }
+}
 
-    let mut bboxes = run_inference(&letterbox.canvas, &letterbox, orig_w, orig_h)?;
-
-    // NMS 过滤重叠框
-    bboxes = nms(bboxes, NMS_IOU_THRESHOLD);
-
-    // 置信度过滤（parse 时已做初步过滤，这里确保一致）
-    bboxes = filter_by_confidence(bboxes, CONFIDENCE_THRESHOLD);
-
-    Ok(DetectionResult { bboxes })
+/// 调用前同一张中图已经完成整图检测，复用已加载的检测会话。
+pub(super) fn tiled_candidate(
+    img: &image::DynamicImage,
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> Result<Option<DetectionBox>, AppError> {
+    let (width, height) = (img.width(), img.height());
+    let mut boxes = Vec::new();
+    for tile in search_tiles(width, height) {
+        if cancelled.load(std::sync::atomic::Ordering::Acquire) {
+            return Ok(None);
+        }
+        let crop = img.crop_imm(tile.x, tile.y, tile.width, tile.height);
+        let letterbox = letterbox_resize(&crop);
+        let detected = run_inference(
+            &letterbox.canvas,
+            &letterbox,
+            tile.width as f32,
+            tile.height as f32,
+        )?;
+        boxes.extend(
+            detected
+                .iter()
+                .filter_map(|bbox| tile.project(bbox, width, height)),
+        );
+    }
+    Ok(nms(boxes, NMS_IOU_THRESHOLD).into_iter().next())
 }
 
 // ─── 单元测试 ────────────────────────────────────
@@ -605,8 +704,72 @@ mod tests {
     }
 
     #[test]
+    fn tiles_cover_odd_landscape_and_portrait_images_with_overlap() {
+        assert!(search_tiles(640, 480).is_empty());
+        assert!(search_tiles(1, 1024).is_empty());
+        for (w, h) in [(1025, 681), (681, 1025)] {
+            let tiles = search_tiles(w, h);
+            assert_eq!(tiles.len(), 4);
+            assert_eq!((tiles[0].x, tiles[0].y), (0, 0));
+            assert_eq!(tiles[3].x + tiles[3].width, w);
+            assert_eq!(tiles[3].y + tiles[3].height, h);
+            for tile in tiles {
+                assert!(tile.x < w / 2 && tile.x + tile.width > w / 2);
+                assert!(tile.y < h / 2 && tile.y + tile.height > h / 2);
+            }
+        }
+    }
+
+    #[test]
+    fn tile_projection_rejects_cut_edges_but_keeps_original_border() {
+        let tiles = search_tiles(1000, 800);
+        let edge = DetectionBox::new(0.0, 0.0, 0.2, 0.3, 0.82);
+        assert!(tiles[3].project(&edge, 1000, 800).is_none());
+        let mut low = edge.clone();
+        low.confidence = 0.59;
+        assert!(tiles[0].project(&low, 1000, 800).is_none());
+        low.confidence = 0.60;
+        assert!(tiles[0].project(&low, 1000, 800).is_some());
+        let top_left = tiles[0].project(&edge, 1000, 800).unwrap();
+        assert_eq!(top_left.x1, 0.0);
+        assert!((top_left.y2 - 0.18).abs() < 1e-6);
+        let corner = DetectionBox::new(0.8, 0.7, 1.0, 1.0, 0.92);
+        let mapped = tiles[3].project(&corner, 1000, 800).unwrap();
+        assert!((mapped.x1 - 0.88).abs() < 1e-6);
+        assert!((mapped.y1 - 0.82).abs() < 1e-6);
+        assert_eq!((mapped.x2, mapped.y2, mapped.confidence), (1.0, 1.0, 0.92));
+        let large = DetectionBox::new(0.1, 0.1, 0.9, 0.9, 0.95);
+        assert!(tiles[0].project(&large, 1000, 800).is_none());
+    }
+
+    #[test]
+    fn tiled_search_obeys_cancellation_before_inference() {
+        let img = image::DynamicImage::new_rgb8(1024, 768);
+        let cancelled = std::sync::atomic::AtomicBool::new(true);
+        assert!(tiled_candidate(&img, &cancelled).unwrap().is_none());
+    }
+
+    #[test]
+    fn only_the_best_weak_candidate_is_checked_when_no_strong_bird_exists() {
+        let bbox = |score| DetectionBox::new(0.1, 0.1, 0.5, 0.5, score);
+        let weak = DetectionResult::from_candidates(vec![bbox(0.2), bbox(0.69), bbox(0.4)]);
+        assert!(weak.bboxes.is_empty());
+        assert_eq!(weak.candidate, Some(bbox(0.69)));
+        let strong = DetectionResult::from_candidates(vec![bbox(0.69), bbox(0.7)]);
+        assert_eq!(strong.bboxes, vec![bbox(0.7)]);
+        assert!(strong.candidate.is_none());
+        assert!(DetectionResult::from_candidates(vec![bbox(0.19)])
+            .candidate
+            .is_none());
+        let empty = DetectionBox::new(0.1, 0.1, 0.1, 0.1, 0.95);
+        let edge = DetectionResult::from_candidates(vec![empty, bbox(0.20)]);
+        assert_eq!(edge.into_classification_input(), (vec![bbox(0.20)], true));
+    }
+
+    #[test]
     fn test_detection_result_serialization() {
         let result = DetectionResult {
+            candidate: None,
             bboxes: vec![
                 DetectionBox::new(0.2, 0.1, 0.8, 0.9, 0.95),
                 DetectionBox::new(0.1, 0.1, 0.5, 0.5, 0.75),
@@ -763,7 +926,7 @@ mod tests {
         data[1 * nd + 0] = 320.0;
         data[2 * nd + 0] = 200.0;
         data[3 * nd + 0] = 200.0;
-        data[4 * nd + 0] = 0.3; // 低于阈值 0.70
+        data[4 * nd + 0] = 0.19; // 低于候选阈值
 
         let bboxes = parse_yolov8_output(&shape, &data, &letterbox, 640.0, 640.0);
 
@@ -838,7 +1001,7 @@ mod tests {
         std::fs::write(&tmp_jpeg, &jpeg_data).unwrap();
 
         let start = std::time::Instant::now();
-        let result = detect_birds(&tmp_jpeg, None).expect("检测失败");
+        let result = detect_birds(&image::open(&tmp_jpeg).unwrap(), None).expect("检测失败");
         let elapsed = start.elapsed();
 
         println!(

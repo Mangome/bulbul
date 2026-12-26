@@ -15,7 +15,13 @@ export interface RegionGroup {
   regions: Region[];
 }
 
+export const CHINA: Region = {
+  name: '中国', aliases: ['china', '全国', '国内', 'zhongguo'],
+  lat: 35, lng: 105, minLat: 3.5, maxLat: 53.6, minLng: 73.5, maxLng: 135.1,
+};
+
 export const REGION_GROUPS: RegionGroup[] = [
+  { label: '全国', regions: [] },
   { label: '华北', regions: [] },
   { label: '东北', regions: [] },
   { label: '华东', regions: [] },
@@ -32,7 +38,8 @@ export const REGION_GROUPS: RegionGroup[] = [
 ];
 
 /** 地区→分组映射 */
-const GROUP_OF: Record<string, string> = {
+const CHINA_GROUPS: Record<string, string> = {
+  [CHINA.name]: '全国',
   '北京': '华北', '天津': '华北', '河北': '华北', '山西': '华北', '内蒙古': '华北',
   '辽宁': '东北', '吉林': '东北', '黑龙江': '东北',
   '上海': '华东', '江苏': '华东', '浙江': '华东', '安徽': '华东',
@@ -42,6 +49,10 @@ const GROUP_OF: Record<string, string> = {
   '香港': '华南', '澳门': '华南', '台湾': '华南',
   '重庆': '西南', '四川': '西南', '贵州': '西南', '云南': '西南', '西藏': '西南',
   '陕西': '西北', '甘肃': '西北', '青海': '西北', '宁夏': '西北', '新疆': '西北',
+};
+
+const GROUP_OF: Record<string, string> = {
+  ...CHINA_GROUPS,
   '日本': '亚洲', '韩国': '亚洲', '泰国': '亚洲', '越南': '亚洲', '马来西亚': '亚洲',
   '印度尼西亚': '亚洲', '菲律宾': '亚洲', '印度': '亚洲', '尼泊尔': '亚洲', '斯里兰卡': '亚洲',
   '英国': '欧洲', '挪威': '欧洲', '西班牙': '欧洲',
@@ -50,6 +61,18 @@ const GROUP_OF: Record<string, string> = {
   '肯尼亚': '非洲', '坦桑尼亚': '非洲', '南非': '非洲', '马达加斯加': '非洲',
   '澳大利亚': '大洋洲', '新西兰': '大洋洲',
 };
+
+/** 全国使用观测频次，不把全国矩形内的周边国家当成省级分布。null 明确表示全球。 */
+export function regionParameters(region: Region | null) {
+  const grid = region?.name === CHINA.name ? null : region;
+  return {
+    minLat: grid?.minLat ?? 0,
+    maxLat: grid?.maxLat ?? 0,
+    minLng: grid?.minLng ?? 0,
+    maxLng: grid?.maxLng ?? 0,
+    chinaPrior: !!region && Object.prototype.hasOwnProperty.call(CHINA_GROUPS, region.name),
+  };
+}
 
 function buildRegionGroups(): RegionGroup[] {
   const map = new Map<string, Region[]>();
@@ -67,6 +90,7 @@ function buildRegionGroups(): RegionGroup[] {
 }
 
 export const REGIONS: Region[] = [
+  CHINA,
   // ─── 中国省份 ─────────────────────────────────
   { name: '北京', lat: 39.9, lng: 116.4, minLat: 39.4, maxLat: 41.1, minLng: 115.4, maxLng: 117.5 },
   { name: '天津', lat: 39.1, lng: 117.2, minLat: 38.6, maxLat: 40.3, minLng: 116.7, maxLng: 118.0 },

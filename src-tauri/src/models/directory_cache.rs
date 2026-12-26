@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::core::bird_classification::Region;
 use crate::core::grouping::ImageInfoWithPhash;
 use crate::core::raw_processor::ProcessResult;
 use crate::models::{GroupResult, ImageMetadata};
@@ -16,6 +17,30 @@ pub struct FileFingerprint {
     pub modified: f64,
     /// 文件大小（字节）
     pub size: u64,
+}
+
+/// 仅用于磁盘缓存。旧的单帧标签和其他地域的结果需要重新分类。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct SpeciesContext {
+    version: u32,
+    pub region: Option<Region>,
+    #[serde(default)]
+    pub china_prior: bool,
+}
+
+impl SpeciesContext {
+    pub fn new(region: Option<Region>, china_prior: bool) -> Self {
+        Self {
+            // v3 已完成分块补检。v5 国内紧裁剪复核，v6 仅省级模式增加石䳭复核。
+            version: match (china_prior, region) {
+                (true, Some(_)) => 6,
+                (true, None) => 5,
+                (false, _) => 3,
+            },
+            region,
+            china_prior,
+        }
+    }
 }
 
 /// 单张图片的处理结果缓存
@@ -30,6 +55,35 @@ pub struct ImageResultCache {
     pub medium_path: String,
     pub thumbnail_path: String,
     pub fingerprint: FileFingerprint,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub species_context: Option<SpeciesContext>,
+}
+
+impl ImageResultCache {
+    /// 保留已确认的检测框与合焦分数。旧版空结果需要一次分块补检。
+    pub fn invalidate_species(&mut self, context: SpeciesContext) -> bool {
+        if self.metadata.detection_bboxes.is_empty() {
+            if !self
+                .species_context
+                .is_some_and(|c| matches!(c.version, 3..=6))
+            {
+                self.metadata.focus_score_method = None;
+                self.metadata.focus_score = None;
+                self.species_context = None;
+                return true;
+            }
+            return false;
+        }
+        if self.species_context == Some(context) {
+            return false;
+        }
+        for bbox in &mut self.metadata.detection_bboxes {
+            bbox.species_name = None;
+            bbox.species_confidence = None;
+        }
+        self.species_context = None;
+        true
+    }
 }
 
 impl From<&ProcessResult> for ImageResultCache {
@@ -42,6 +96,7 @@ impl From<&ProcessResult> for ImageResultCache {
             phash: None,
             medium_path: result.medium_path.clone(),
             thumbnail_path: result.thumbnail_path.clone(),
+            species_context: None,
             fingerprint: FileFingerprint {
                 modified: 0.0,
                 size: 0,
@@ -100,6 +155,7 @@ mod tests {
             phash: Some(0xABCD_1234_5678_9ABC),
             medium_path: "/cache/medium/abc123.jpg".to_string(),
             thumbnail_path: "/cache/thumbnail/abc123.jpg".to_string(),
+            species_context: None,
             fingerprint: FileFingerprint {
                 modified: 1705312200.0,
                 size: 52_428_800,
@@ -126,6 +182,7 @@ mod tests {
             phash: None,
             medium_path: "/cache/medium/def456.jpg".to_string(),
             thumbnail_path: "/cache/thumbnail/def456.jpg".to_string(),
+            species_context: None,
             fingerprint: FileFingerprint {
                 modified: 0.0,
                 size: 0,

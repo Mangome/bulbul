@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import { useAppStore } from '../stores/useAppStore';
 import { useGroupingStore } from '../stores/useGroupingStore';
+import { regionParameters } from '../data/regions';
 import { useGeoStore } from '../stores/useGeoStore';
 import { useTauriEvents } from './useTauriEvents';
 import * as processService from '../services/processService';
@@ -57,10 +58,7 @@ export function useProcessing(listenForProgress = true) {
         const result = await processService.processFolder(folderPath, {
           similarityThreshold,
           timeGapSeconds,
-          minLat: selectedRegion?.minLat,
-          maxLat: selectedRegion?.maxLat,
-          minLng: selectedRegion?.minLng,
-          maxLng: selectedRegion?.maxLng,
+          ...regionParameters(selectedRegion),
           forceRefresh,
         });
         // 非空结果代表 Rust 已提交新会话。即使此时 Esc 刚到，也不能回退到旧映射。

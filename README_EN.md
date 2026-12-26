@@ -44,7 +44,7 @@ Open **Settings → Grouping** (设置 → 分组参数) to adjust similarity (5
 ### Bird identification and species counts
 
 - Under **More → Settings** (更多操作 → 设置), enable **Bird detection boxes** (鸟种检测框). Green indicates species confidence of at least 85%, orange indicates 50% to under 85%, and yellow marks a bird without a species label. Identification confidence and focus score measure different things.
-- Choose the shooting location under **More → Shooting region** (更多操作 → 拍摄地域) to reclassify detected birds using local species distributions. If you haven't set a region when analysis first runs, Bulbul uses a reference area in central China.
+- Choose **More → Species statistics → Shooting region** (更多操作 → 鸟种统计 → 拍摄地域). New installations default to China and give common Chinese birds more weight. Choose a province to include local distributions, or select Global to turn off geographic weighting. Bulbul remembers saved locations and preserves detection boxes and focus scores when you switch regions. See the [evaluation and methodology](docs/bird-identification.md). The China weights use the [eBird Observation Dataset](https://doi.org/10.15468/aomfnb) from the Cornell Lab of Ornithology via GBIF under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 - Open **Species statistics** (鸟种统计) to see how many photos feature each species. A species counts once per photo when identification confidence reaches 85%. Photos with detected birds but no species meeting that threshold appear under **Unidentified** (未识别).
 
 ### Navigation and shortcuts

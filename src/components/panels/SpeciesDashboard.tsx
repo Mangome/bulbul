@@ -114,12 +114,7 @@ export function SpeciesDashboard({ open, onClose, metadataMap, onJump }: Species
     setBusy(true);
     const folder = useAppStore.getState().currentFolder;
     try {
-      await reclassify(
-        region?.minLat ?? 0,
-        region?.maxLat ?? 0,
-        region?.minLng ?? 0,
-        region?.maxLng ?? 0,
-      );
+      await reclassify(region);
       if (useAppStore.getState().currentFolder !== folder) return;
       geo.setRegion(region);
       setResult('已重新分类');

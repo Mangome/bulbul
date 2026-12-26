@@ -369,6 +369,15 @@ try {
   await count(2);
   await button('更多操作').click();
   await button('设置').click();
+  await page.evaluate(() => { window.qa.updateError = true; });
+  await button('检查更新').click();
+  await page.getByText(/GitHub 最新正式版为 v0\.7\.15/).waitFor();
+  assert.equal(await button('下载并安装').count(), 0);
+  await button('查看正式发布页').waitFor();
+  await page.evaluate(() => { window.qa.updateError = false; });
+  await button('检查更新').click();
+  await page.getByText('当前已是最新版本').waitFor();
+  assert.equal(await button('查看正式发布页').count(), 0);
   await page.getByRole('slider', { name: '相似度阈值' }).click();
   await page.waitForFunction(() => window.qa.regroup);
   const slider = page.getByRole('slider', { name: '相似度阈值' });

@@ -1,3 +1,4 @@
+import { regionParameters, type Region } from '../data/regions';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { ProcessingProgress, GroupResult } from '../types';
@@ -12,6 +13,7 @@ export async function processFolder(
     maxLat?: number;
     minLng?: number;
     maxLng?: number;
+    chinaPrior?: boolean;
     forceRefresh?: boolean;
   }
 ): Promise<GroupResult> {
@@ -23,6 +25,7 @@ export async function processFolder(
     maxLat: options?.maxLat,
     minLng: options?.minLng,
     maxLng: options?.maxLng,
+    chinaPrior: options?.chinaPrior,
     forceRefresh: options?.forceRefresh,
   });
 }
@@ -43,14 +46,9 @@ export async function regroup(
   });
 }
 
-/** 使用指定边界框重新分类（复用检测结果，仅重跑分类） */
-export async function reclassify(
-  minLat: number,
-  maxLat: number,
-  minLng: number,
-  maxLng: number,
-): Promise<void> {
-  return await invoke('reclassify', { minLat, maxLat, minLng, maxLng });
+/** 切换拍摄地域，复用检测框和合焦分数。 */
+export async function reclassify(region: Region | null): Promise<void> {
+  return await invoke('reclassify', regionParameters(region));
 }
 
 /** 监听处理进度事件 */

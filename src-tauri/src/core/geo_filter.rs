@@ -4,11 +4,13 @@ use std::path::Path;
 
 use flate2::read::GzDecoder;
 use lazy_static::lazy_static;
-use log::{debug, warn};
-use std::sync::Mutex;
+use log::warn;
+use std::sync::{Arc, Mutex};
+
+type SpeciesGrid = HashMap<String, Vec<u16>>;
 
 lazy_static! {
-    static ref GRID_DATA: Mutex<Option<HashMap<String, Vec<u16>>>> = Mutex::new(None);
+    static ref GRID_DATA: Mutex<Option<(std::path::PathBuf, Arc<SpeciesGrid>)>> = Mutex::new(None);
 }
 
 /// 从 gzip 压缩的 JSON 文件加载网格数据
@@ -28,28 +30,17 @@ pub fn load_grid_data(grid_path: &Path) -> Result<HashMap<String, Vec<u16>>, Str
     Ok(grid)
 }
 
-/// 确保网格数据已加载到缓存中，返回克隆的数据引用
-fn ensure_grid_loaded(grid_path: &Path) -> Option<HashMap<String, Vec<u16>>> {
-    // 先检查是否已缓存
-    {
-        let cache = GRID_DATA.lock().unwrap();
-        if cache.is_some() {
-            return cache.clone();
+/// 查询时共享只读网格，避免每张照片复制整个分布数据库。
+fn ensure_grid_loaded(grid_path: &Path) -> Option<Arc<SpeciesGrid>> {
+    let mut cache = GRID_DATA.lock().ok()?;
+    if let Some((path, grid)) = cache.as_ref() {
+        if path == grid_path {
+            return Some(Arc::clone(grid));
         }
     }
-
-    // 加载数据
-    match load_grid_data(grid_path) {
-        Ok(grid) => {
-            let mut cache = GRID_DATA.lock().unwrap();
-            *cache = Some(grid);
-            cache.clone()
-        }
-        Err(e) => {
-            warn!("加载网格数据失败: {}", e);
-            None
-        }
-    }
+    let grid = Arc::new(load_grid_data(grid_path).map_err(|e| warn!("{}", e)).ok()?);
+    *cache = Some((grid_path.to_owned(), Arc::clone(&grid)));
+    Some(grid)
 }
 
 /// 根据 GPS 坐标查询当地可能出现的物种 cls 索引列表
@@ -63,7 +54,7 @@ fn ensure_grid_loaded(grid_path: &Path) -> Option<HashMap<String, Vec<u16>>> {
 /// - `Some(Vec<u16>)`: 该位置的物种 cls 索引列表
 /// - `None`: 该位置无网格数据或加载失败
 ///
-/// 保留用于默认 GPS 坐标（非省份选择）场景。
+/// 单个网格查询。
 #[allow(dead_code)]
 pub fn query_local_species(lat: f64, lng: f64, grid_path: &Path) -> Option<Vec<u16>> {
     let grid = ensure_grid_loaded(grid_path)?;
@@ -132,44 +123,45 @@ pub fn query_local_species_in_bbox(
     }
 }
 
-/// 对概率向量应用地理过滤
-///
-/// 将不在 `local_species` 列表中的物种概率置零，再重新归一化使概率和为 1.0。
-///
-/// # 参数
-/// - `probs`: 概率向量（softmax 输出），会被原地修改
-/// - `local_species`: 当地可能出现的物种 cls 索引列表
-///
-/// # 边界情况
-/// - `local_species` 为空时：不过滤
-/// - 所有非零概率对应的 cls 均不在 `local_species` 中时：保留原结果
-pub fn apply_geo_filter(probs: &mut [f32], local_species: &[u16]) {
-    if local_species.is_empty() {
+pub type SpeciesWeight = (u16, f32);
+
+const CHINA_WEIGHTS: &str = include_str!("../../resources/models/china_species_weights.tsv");
+
+/// 目录级预计算。全国档位和省级网格各贡献一次乘数，未收录的物种保留视觉概率。
+pub fn species_weights(local_species: &[u16], china_prior: bool) -> Vec<SpeciesWeight> {
+    let mut weights = Vec::new();
+    if china_prior {
+        weights.extend(CHINA_WEIGHTS.lines().filter_map(|line| {
+            if line.starts_with('#') {
+                return None;
+            }
+            let (id, rest) = line.split_once('\t')?;
+            let (_, weight) = rest.split_once('\t')?;
+            let idx = id.parse::<u16>().ok()?.checked_sub(1)?;
+            match weight {
+                "2" => Some((idx, 2.0)),
+                "4" => Some((idx, 4.0)),
+                _ => None,
+            }
+        }));
+    }
+    weights.extend(local_species.iter().map(|&idx| (idx, 2.0)));
+    weights
+}
+
+pub fn apply_geo_filter(probs: &mut [f32], weights: &[SpeciesWeight]) {
+    if weights.is_empty() {
         return;
     }
-
-    let local_set: HashSet<u16> = local_species.iter().copied().collect();
-
-    // 计算保留物种的概率总和
-    let mut sum = 0.0f32;
-    for (idx, prob) in probs.iter().enumerate() {
-        if local_set.contains(&(idx as u16)) {
-            sum += *prob;
+    for &(idx, weight) in weights {
+        if let Some(prob) = probs.get_mut(idx as usize) {
+            *prob *= weight;
         }
     }
-
-    // 所有保留物种的概率和为零，保留原结果
-    if sum <= 0.0 {
-        debug!("地理过滤：所有非零概率对应的 cls 均不在当地物种列表中，保留原结果");
-        return;
-    }
-
-    // 将不在当地物种列表中的概率置零，保留的重新归一化
-    for (idx, prob) in probs.iter_mut().enumerate() {
-        if local_set.contains(&(idx as u16)) {
+    let sum: f32 = probs.iter().sum();
+    if sum > 0.0 {
+        for prob in probs {
             *prob /= sum;
-        } else {
-            *prob = 0.0;
         }
     }
 }
@@ -273,28 +265,52 @@ mod tests {
     }
 
     #[test]
+    fn china_weights_match_bundled_model_and_do_not_mask_other_species() {
+        let db: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../../resources/models/species_database.json"))
+                .unwrap();
+        let mut seen = HashSet::new();
+        let weights = species_weights(&[], true);
+        assert_eq!(
+            weights.len(),
+            CHINA_WEIGHTS
+                .lines()
+                .filter(|s| !s.starts_with('#'))
+                .count()
+        );
+        for (line, &(idx, weight)) in CHINA_WEIGHTS
+            .lines()
+            .filter(|s| !s.starts_with('#'))
+            .zip(&weights)
+        {
+            assert!(seen.insert(idx));
+            let entry = &db[idx as usize];
+            assert_eq!(entry["class_id"], idx + 1);
+            assert_eq!(entry["scientific_name"], line.split('\t').nth(1).unwrap());
+            assert!(weight == 2.0 || weight == 4.0);
+        }
+        let sparrow = db
+            .iter()
+            .position(|s| s["scientific_name"] == "Passer montanus")
+            .unwrap() as u16;
+        assert!(weights.contains(&(sparrow, 4.0)));
+        let mut probs = vec![1.0; db.len()];
+        apply_geo_filter(&mut probs, &species_weights(&[sparrow], true));
+        assert!(
+            (probs[sparrow as usize] / probs.iter().copied().reduce(f32::min).unwrap() - 8.0).abs()
+                < 1e-5
+        );
+        assert!(species_weights(&[], false).is_empty());
+    }
+
+    #[test]
     fn test_apply_geo_filter_normal() {
-        // 10 维概率向量
-        let mut probs = vec![0.1, 0.05, 0.3, 0.05, 0.1, 0.1, 0.05, 0.05, 0.1, 0.1];
-        let local_species: Vec<u16> = vec![0, 2, 5, 8, 9]; // 保留这 5 个
-
-        apply_geo_filter(&mut probs, &local_species);
-
-        // 被过滤的置零
-        assert_eq!(probs[1], 0.0);
-        assert_eq!(probs[3], 0.0);
-        assert_eq!(probs[4], 0.0);
-        assert_eq!(probs[6], 0.0);
-        assert_eq!(probs[7], 0.0);
-
-        // 保留的重新归一化
-        // 原始和 = 0.1 + 0.3 + 0.1 + 0.1 + 0.1 = 0.7
-        assert!((probs[0] - 0.1 / 0.7).abs() < 1e-6);
-        assert!((probs[2] - 0.3 / 0.7).abs() < 1e-6);
-
-        // 总和应为 1.0
-        let sum: f32 = probs.iter().sum();
-        assert!((sum - 1.0).abs() < 1e-6);
+        let mut probs = [0.4, 0.3, 0.3];
+        apply_geo_filter(&mut probs, &species_weights(&[1, 2], false));
+        assert!(probs[1] > probs[0]);
+        assert!(probs[0] > 0.0);
+        assert_eq!(probs[1], probs[2]);
+        assert!((probs.iter().sum::<f32>() - 1.0).abs() < 1e-6);
     }
 
     #[test]
@@ -302,7 +318,7 @@ mod tests {
         let mut probs = vec![0.3, 0.3, 0.4];
         let local_species: Vec<u16> = vec![];
 
-        apply_geo_filter(&mut probs, &local_species);
+        apply_geo_filter(&mut probs, &species_weights(&local_species, false));
 
         // 不应修改
         assert!((probs[0] - 0.3).abs() < 1e-6);
@@ -316,7 +332,7 @@ mod tests {
         let mut probs = vec![0.3, 0.3, 0.4];
         let local_species: Vec<u16> = vec![10, 11, 12]; // 这些 cls 超出范围
 
-        apply_geo_filter(&mut probs, &local_species);
+        apply_geo_filter(&mut probs, &species_weights(&local_species, false));
 
         // 应保留原结果
         assert!((probs[0] - 0.3).abs() < 1e-6);
@@ -325,15 +341,11 @@ mod tests {
     }
 
     #[test]
-    fn test_apply_geo_filter_single_species() {
-        let mut probs = vec![0.2, 0.3, 0.5];
-        let local_species: Vec<u16> = vec![2]; // 只保留 cls 2
-
-        apply_geo_filter(&mut probs, &local_species);
-
-        assert_eq!(probs[0], 0.0);
-        assert_eq!(probs[1], 0.0);
-        assert!((probs[2] - 1.0).abs() < 1e-6);
+    fn tiny_local_probability_cannot_displace_a_strong_visual_match() {
+        let mut probs = [0.98, 0.019, 0.001];
+        apply_geo_filter(&mut probs, &species_weights(&[2], false));
+        assert!(probs[0] > 0.95);
+        assert!(probs[2] < 0.01);
     }
 
     #[test]

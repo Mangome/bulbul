@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { processFolder, cancelProcessing, onProgress, onCompleted, onFailed } from './processService';
+import { CHINA, regionParameters } from '../data/regions';
+import { processFolder, reclassify, cancelProcessing, onProgress, onCompleted, onFailed } from './processService';
 
 // Mock @tauri-apps/api/core
 vi.mock('@tauri-apps/api/core', () => ({
@@ -42,6 +43,16 @@ describe('processService', () => {
       similarityThreshold: 85.0,
       timeGapSeconds: 15,
     });
+  });
+
+  it('首次识别与切换地域发送同样的全国参数，全球模式明确关闭国内权重', async () => {
+    const national = regionParameters(CHINA);
+    await processFolder('/path', national);
+    expect(mockInvoke).toHaveBeenCalledWith('process_folder', expect.objectContaining(national));
+    await reclassify(CHINA);
+    expect(mockInvoke).toHaveBeenCalledWith('reclassify', national);
+    await reclassify(null);
+    expect(mockInvoke).toHaveBeenLastCalledWith('reclassify', { ...national, chinaPrior: false });
   });
 
   it('cancelProcessing should call invoke', async () => {

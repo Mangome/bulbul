@@ -9,13 +9,12 @@ import sys
 from urllib.request import Request, urlopen
 
 
-def prepare(release, folder, base_url):
-    """Validate every input before the first write. Only the mirror's URLs change."""
+def validate_assets(release, folder, base_url=None):
+    """Shared checks for a release draft and for the published files used by COS."""
     tag = release["tag_name"]
-    if release["draft"] or release["prerelease"] or not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
-        raise ValueError(f"Expected a published stable release, got {tag}")
-
     assets = {asset["name"]: asset for asset in release["assets"]}
+    if len(assets) != len(release["assets"]):
+        raise ValueError("Duplicate release asset name")
 
     def checked(name):
         asset = assets.get(name)
@@ -59,16 +58,34 @@ def prepare(release, folder, base_url):
         unmapped.difference_update(keys)
         for key in keys:
             entry = platforms[key]
-            if entry["url"] != assets[bundle.name]["browser_download_url"]:
+            url = f"https://github.com/Mangome/bulbul/releases/download/{tag}/{bundle.name}"
+            if entry["url"] != url or (not release["draft"] and assets[bundle.name]["browser_download_url"] != url):
                 raise ValueError(f"Unexpected updater URL for {key}")
             if entry["signature"].strip() != signature:
                 raise ValueError(f"Signature mismatch for {key}")
-            entry["url"] = f"{base_url}/releases/{tag}/{bundle.name}"
+            if base_url:
+                entry["url"] = f"{base_url}/releases/{tag}/{bundle.name}"
 
     if unmapped:
         raise ValueError(f"Unmapped updater platforms: {unmapped}")
     aliases = {"bulbul-x64.msi": msi, "bulbul-aarch64.dmg": dmg}
     return files, aliases, json.dumps(manifest, ensure_ascii=False, indent=2).encode()
+
+
+def prepare(release, folder, base_url):
+    """Only published stable releases may update the mirror."""
+    tag = release["tag_name"]
+    if release["draft"] or release["prerelease"] or not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
+        raise ValueError(f"Expected a published stable release, got {tag}")
+    return validate_assets(release, folder, base_url)
+
+
+def verify_github_manifest(folder, endpoint):
+    # Verify the same unauthenticated redirect used by installed clients.
+    expected = (folder / "latest.json").read_bytes()
+    with urlopen(endpoint, timeout=30) as response:
+        if response.status != 200 or response.read(len(expected) + 1) != expected:
+            raise ValueError("GitHub latest.json differs from the published release")
 
 
 def check_public(url, size):
@@ -110,6 +127,15 @@ def mirror(client, bucket, region, base_url, release, folder):
 
 
 def main():
+    if len(sys.argv) == 5 and sys.argv[1] == "--verify-draft":
+        release = json.loads(Path(sys.argv[2]).read_bytes())
+        if (not release["draft"] or release["prerelease"] or release["tag_name"] != sys.argv[4]
+                or not re.fullmatch(r"v\d+\.\d+\.\d+", sys.argv[4])):
+            raise ValueError("Expected a matching stable release draft")
+        validate_assets(release, Path(sys.argv[3]))
+        print(f"Verified both updater platforms for {release['tag_name']}")
+        return
+
     from qcloud_cos import CosConfig, CosS3Client
 
     bucket, region = os.environ["COS_BUCKET"], os.environ["COS_REGION"]
@@ -122,6 +148,7 @@ def main():
                        SecretKey=os.environ["COS_SECRET_KEY"], Scheme="https", Timeout=120)
     release = json.loads(Path(sys.argv[1]).read_bytes())
     mirror(CosS3Client(config), bucket, region, base_url, release, Path(sys.argv[2]))
+    verify_github_manifest(Path(sys.argv[2]), endpoints[1])
 
 
 if __name__ == "__main__":

@@ -65,27 +65,27 @@
 
 ### Requirement: FocusScoring 后台阶段
 
-在 Completed 状态返回后，系统 SHALL 启动后台任务执行 FocusScoring 阶段：为每张图片执行 YOLOv8s 检测 → 鸟种分类（含地理过滤）→ 区域合焦评分 → 更新元数据缓存。并发数由 Semaphore 限制 ≤ min(4, CPU核数)。鸟种分类时 SHALL 从元数据缓存中提取 GPS 坐标并传入分类函数。
+在 Completed 状态返回后，系统 SHALL 在后台检测鸟框、逐框分类、评估最高置信有效鸟框的合焦分数并在组内融合。同一目录的首次分析与手动重分类串行执行。
 
 #### Scenario: FocusScoring 后台启动
 
 - **WHEN** 流水线返回 GroupResult（state = Completed）
-- **THEN** 后台任务立即启动，为每张 medium JPEG 执行检测
+- **THEN** 后台任务立即启动，使用 medium JPEG 分析尚未完成检测的图片
 
-#### Scenario: GPS 坐标传递到分类
+#### Scenario: 分类版本或拍摄地域变化
 
-- **WHEN** 一张图片的 `ImageMetadata.gps_latitude` 和 `gps_longitude` 均 Some
-- **THEN** 将 (gps_latitude, gps_longitude) 作为 `gps: Option<(f64, f64)>` 传入 `classify_detections()`
+- **WHEN** 文件指纹有效，但图片缓存缺少分类版本或版本、地域不匹配
+- **THEN** 清空旧物种标签，复用检测框和合焦分数，按当前地域重新分类。各组融合后保存最终标签和分类上下文，区分全国和全球
 
-#### Scenario: 无 GPS 数据时降级
+#### Scenario: 分块补检生效前的空缓存
 
-- **WHEN** 一张图片的 GPS 字段为 None
-- **THEN** 传入 gps=None，分类不应用地理过滤
+- **WHEN** 检测框为空且分类版本缺失或早于支持分块补检的版本
+- **THEN** 后台重新检测，完成后记录新版本。仅切换地域时复用新版本的空检测结果。已有确认框与合焦分数的旧缓存仅重新分类
 
 #### Scenario: 并发限制
 
 - **WHEN** 系统有 100 张图片需要处理
-- **THEN** 最多同时执行 4 个检测任务（Semaphore），其余任务排队
+- **THEN** 同时执行的检测任务数最多为 min(4, CPU 核数)，其余任务排队
 
 #### Scenario: 单张处理耗时
 

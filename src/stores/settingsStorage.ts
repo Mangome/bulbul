@@ -7,7 +7,7 @@ import {
 } from '@tauri-apps/plugin-fs';
 
 import type { Theme } from './useThemeStore';
-import type { Region } from '../data/regions';
+import { CHINA, type Region } from '../data/regions';
 
 /** 持久化设置的结构 */
 export interface PersistedSettings {
@@ -34,7 +34,7 @@ const DEFAULTS: PersistedSettings = {
   autoAlignEyes: false,
   similarityThreshold: 90.0,
   timeGapSeconds: 10,
-  region: null,
+  region: CHINA,
 };
 
 const SETTINGS_DIR = 'bulbul';
@@ -90,8 +90,8 @@ export async function loadSettings(): Promise<PersistedSettings> {
       baseDir: BaseDirectory.AppData,
     });
     const parsed = JSON.parse(raw) as Partial<PersistedSettings> & { province?: unknown };
-    // 兼容旧版 key:province
-    const savedRegion = parsed.region ?? parsed.province;
+    // 区分显式选择全球（null）与从未设置地域，兼容旧版 province 字段。
+    const savedRegion = 'region' in parsed ? parsed.region : parsed.province;
     const result = {
       lastFolder: typeof parsed.lastFolder === 'string' && parsed.lastFolder.trim() ? parsed.lastFolder : null,
       theme: parsed.theme === 'light' || parsed.theme === 'dark' ? parsed.theme : DEFAULTS.theme,
@@ -102,7 +102,7 @@ export async function loadSettings(): Promise<PersistedSettings> {
       autoAlignEyes: parsed.autoAlignEyes === true,
       similarityThreshold: typeof parsed.similarityThreshold === 'number' ? parsed.similarityThreshold : DEFAULTS.similarityThreshold,
       timeGapSeconds: typeof parsed.timeGapSeconds === 'number' ? parsed.timeGapSeconds : DEFAULTS.timeGapSeconds,
-      region: isValidRegion(savedRegion) ? migrateRegion(savedRegion) : DEFAULTS.region,
+      region: savedRegion === null ? null : isValidRegion(savedRegion) ? migrateRegion(savedRegion) : DEFAULTS.region,
     };
     return result;
   } catch (e) {

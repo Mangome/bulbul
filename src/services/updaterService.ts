@@ -1,4 +1,6 @@
 import { getVersion } from '@tauri-apps/api/app';
+import { invoke } from '@tauri-apps/api/core';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { check, type DownloadEvent, type Update } from '@tauri-apps/plugin-updater';
 
@@ -26,17 +28,32 @@ export interface InstallUpdateProgress {
 }
 
 let pendingUpdate: Update | null = null;
+let checking: Promise<CheckForUpdateResult> | null = null;
 
 export async function getCurrentVersion(): Promise<string> {
   return await getVersion();
 }
 
-export async function checkForUpdate(): Promise<CheckForUpdateResult> {
+export function checkForUpdate(): Promise<CheckForUpdateResult> {
+  // 启动检查与设置面板共用一次请求，避免较慢的旧结果覆盖新状态。
+  checking ??= checkOnce().finally(() => { checking = null; });
+  return checking;
+}
+
+// 仅供手动检查失败时展示，不能据此下载安装包。
+export function getPublishedVersion(): Promise<string> {
+  return invoke<string>('get_published_version');
+}
+
+export function openReleasePage(): Promise<void> {
+  return openUrl('https://github.com/Mangome/bulbul/releases/latest');
+}
+
+async function checkOnce(): Promise<CheckForUpdateResult> {
+  await disposePendingUpdate();
   const currentVersion = await getCurrentVersion();
   // 为每个清单端点设置超时，让插件在首选源不可达时及时尝试备用源。
   const update = await check({ timeout: 10_000 });
-
-  await disposePendingUpdate();
 
   if (!update) {
     return {

@@ -1,14 +1,15 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import { CHINA } from '../data/regions';
 import { useGeoStore } from './useGeoStore';
 
 describe('useGeoStore', () => {
   beforeEach(() => {
-    useGeoStore.setState({ selectedRegion: null });
+    useGeoStore.setState(useGeoStore.getInitialState());
   });
 
-  it('初始 selectedRegion 应为 null', () => {
+  it('新用户默认优先识别中国鸟种', () => {
     const { selectedRegion } = useGeoStore.getState();
-    expect(selectedRegion).toBeNull();
+    expect(selectedRegion).toEqual(CHINA);
   });
 
   it('setRegion 应设置选中的地区', () => {

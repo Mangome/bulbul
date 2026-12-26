@@ -42,7 +42,11 @@ async function exercise({ folderPath, targetDir, empty, invalid, cancelled, dama
     const progress = new Set();
     let scores = 0,
       exported = 0;
-    await listen('processing-progress', ({ payload }) => progress.add(payload.state));
+    let scoringDone = false;
+    await listen('processing-progress', ({ payload }) => {
+      progress.add(payload.state);
+      if (payload.state === 'focus_scoring' && payload.message === '合焦评分完成') scoringDone = true;
+    });
     let firstScore;
     await listen('focus-score-update', ({ payload }) => {
       scores++;
@@ -61,9 +65,20 @@ async function exercise({ folderPath, targetDir, empty, invalid, cancelled, dama
     await send({ groups: groups.map((g) => g.imageCount), totalImages, progress: [...progress] });
     check(totalImages === count && hashes.length === count, '混合目录总数不一致');
     await until(() => visible(hashes[0]), '首图未载入');
+    async function detectionSnapshot() {
+      const metadata = await api.invoke('get_batch_metadata', { hashes });
+      return hashes.map((hash) => {
+        const { focusScore, focusScoreMethod, detectionBboxes } = metadata[hash];
+        return [focusScore, focusScoreMethod, detectionBboxes];
+      });
+    }
     if (sessionStorage.getItem('reopen')) {
       check(JSON.stringify(hashes) === sessionStorage.getItem('reopen'), '缓存重开改变照片顺序');
       check(!progress.has('analyzing'), '缓存重开重复分析');
+      check(
+        JSON.stringify(await detectionSnapshot()) === sessionStorage.getItem('detections'),
+        '缓存重开后物种、检测框或合焦分数改变',
+      );
       if (testEyes) {
         const { hash, point } = JSON.parse(sessionStorage.eyeCase);
         const after = await api.invoke('get_bird_eye', { hash });
@@ -219,6 +234,26 @@ async function exercise({ folderPath, targetDir, empty, invalid, cancelled, dama
       raw: [img.width, img.height],
       regroup: result.groups.length,
     });
+    await until(() => scoringDone, '后台融合完成', 120000);
+    const domestic = await detectionSnapshot();
+    const noGrid = { minLat: 0, maxLat: 0, minLng: 0, maxLng: 0 };
+    await api.invoke('reclassify', { ...noGrid, chinaPrior: false });
+    const global = await detectionSnapshot();
+    check(global.some(([, , boxes]) => boxes.some((b) => b.speciesName)), '未获得物种名');
+    await api.invoke('reclassify', { minLat: 20.2, maxLat: 25.5, minLng: 109.7, maxLng: 117.3, chinaPrior: true });
+    const local = await detectionSnapshot();
+    const withoutSpecies = (rows) =>
+      JSON.stringify(rows.map(([score, method, boxes]) => [
+        score, method, boxes.map(({ x1, y1, x2, y2, confidence }) => [x1, y1, x2, y2, confidence]),
+      ]));
+    check(withoutSpecies(global) === withoutSpecies(local), '地域分类改变检测框或合焦分数');
+    check(withoutSpecies(domestic) === withoutSpecies(global), '全国分类改变检测框或合焦分数');
+    await api.invoke('reclassify', { ...noGrid, chinaPrior: false });
+    check(JSON.stringify(await detectionSnapshot()) === JSON.stringify(global), '清空地域后未恢复全球分类');
+    await api.invoke('reclassify', { ...noGrid, chinaPrior: true });
+    const restored = JSON.stringify(await detectionSnapshot());
+    check(restored === JSON.stringify(domestic), '未恢复默认全国分类');
+    sessionStorage.setItem('detections', restored);
     sessionStorage.setItem('reopen', JSON.stringify(hashes));
     await pause(500);
     location.reload();
@@ -347,7 +382,7 @@ try {
     }
   }
   console.log(
-    'PASS · Tauri / 真实预览 / 空与失败目录回退 / 滚动 / 跨组复核 / 重分组 / 导出逐字节一致 / 同名保护 / 缓存重开',
+    'PASS · Tauri / 真实预览 / 空与失败目录回退 / 滚动 / 跨组复核 / 重分组 / 导出逐字节一致 / 同名保护 / 地域重分类 / 识别缓存重开',
   );
 } catch (error) {
   console.error(trace.slice(-1100));

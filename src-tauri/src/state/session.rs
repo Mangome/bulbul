@@ -29,6 +29,8 @@ pub struct SessionState {
     pub cache_dir: PathBuf,
     /// 照片 hash → 检测结果缓存，供 reclassify 复用
     pub detection_cache: DetectionCache,
+    /// 同一目录的首次识别和手动重分类串行写回。
+    pub classification_lock: Arc<tokio::sync::Mutex<()>>,
     /// 处理结果缓存（阶段 2 输出），用于缓存恢复
     pub process_results: Option<Vec<ProcessResult>>,
 }
@@ -50,6 +52,7 @@ impl SessionState {
             last_export: None,
             cache_dir: PathBuf::new(),
             detection_cache: HashMap::new(),
+            classification_lock: Arc::new(tokio::sync::Mutex::new(())),
             process_results: None,
         }
     }

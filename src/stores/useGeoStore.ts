@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { Region } from '../data/regions';
+import { CHINA, type Region } from '../data/regions';
 
 interface GeoState {
   selectedRegion: Region | null;
@@ -7,6 +7,6 @@ interface GeoState {
 }
 
 export const useGeoStore = create<GeoState>((set) => ({
-  selectedRegion: null,
+  selectedRegion: CHINA,
   setRegion: (region) => set({ selectedRegion: region }),
 }));

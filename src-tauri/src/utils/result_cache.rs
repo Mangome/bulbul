@@ -166,11 +166,109 @@ mod tests {
             phash: Some(0xABCD),
             medium_path: format!("/cache/medium/{}.jpg", hash),
             thumbnail_path: format!("/cache/thumbnail/{}.jpg", hash),
+            species_context: None,
             fingerprint: crate::models::directory_cache::FileFingerprint {
                 modified: 1705312200.0,
                 size: 52_428_800,
             },
         }
+    }
+
+    #[test]
+    fn empty_detections_are_rechecked_once_on_upgrade_but_not_on_region_switch() {
+        use crate::core::focus_score::FocusScoringMethod;
+        use crate::models::directory_cache::SpeciesContext;
+        let mut cached = make_test_image_result("empty");
+        let china = SpeciesContext::new(None, true);
+        let global = SpeciesContext::new(None, false);
+        assert_ne!(china, global);
+        cached.species_context = serde_json::from_str(r#"{"version":2,"region":null}"#).unwrap();
+        cached.metadata.focus_score_method = Some(FocusScoringMethod::Undetected);
+        assert!(cached.invalidate_species(china));
+        assert!(cached.metadata.focus_score_method.is_none());
+        cached.species_context = Some(china);
+        cached.metadata.focus_score_method = Some(FocusScoringMethod::Undetected);
+        assert!(!cached.invalidate_species(global));
+        assert!(cached.metadata.focus_score_method.is_some());
+    }
+
+    #[test]
+    fn visual_review_refreshes_v4_labels_and_reuses_v3_and_v4_detections() {
+        use crate::core::bird_detection::DetectionBox;
+        use crate::models::directory_cache::SpeciesContext;
+        let mut cached = make_test_image_result("rerank");
+        cached.species_context =
+            serde_json::from_str(r#"{"version":3,"region":null,"china_prior":true}"#).unwrap();
+        let china = SpeciesContext::new(None, true);
+        assert!(!cached.invalidate_species(china));
+        cached.species_context =
+            serde_json::from_str(r#"{"version":4,"region":null,"china_prior":true}"#).unwrap();
+        assert!(!cached.invalidate_species(china));
+        let mut bbox = DetectionBox::new(0.1, 0.1, 0.3, 0.3, 0.91);
+        bbox.species_name = Some("旧标签".into());
+        cached.metadata.detection_bboxes.push(bbox);
+        cached.metadata.focus_score = Some(75);
+        assert!(cached.invalidate_species(china));
+        assert!(cached.metadata.detection_bboxes[0].species_name.is_none());
+        assert_eq!(cached.metadata.focus_score, Some(75));
+        cached.species_context = Some(china);
+        assert!(!cached.invalidate_species(china));
+    }
+
+    #[test]
+    fn province_review_refreshes_only_old_provincial_labels() {
+        use crate::core::bird_detection::DetectionBox;
+        use crate::core::focus_score::FocusScoringMethod;
+        use crate::models::directory_cache::SpeciesContext;
+        let province = SpeciesContext::new(Some((20.2, 25.5, 109.7, 117.3)), true);
+        let national = SpeciesContext::new(None, true);
+        let mut cached = make_test_image_result("stonechat");
+        cached.species_context = Some(province);
+        cached.metadata.focus_score_method = Some(FocusScoringMethod::Undetected);
+        assert!(!cached.invalidate_species(national));
+        cached
+            .metadata
+            .detection_bboxes
+            .push(DetectionBox::new(0.1, 0.1, 0.4, 0.4, 0.9));
+        cached.species_context = serde_json::from_str(
+            r#"{"version":5,"region":[20.2,25.5,109.7,117.3],"china_prior":true}"#,
+        )
+        .unwrap();
+        assert!(cached.invalidate_species(province));
+        cached.species_context =
+            serde_json::from_str(r#"{"version":5,"region":null,"china_prior":true}"#).unwrap();
+        assert!(!cached.invalidate_species(national));
+    }
+
+    #[test]
+    fn legacy_and_different_regions_invalidate_only_species() {
+        use crate::core::bird_detection::DetectionBox;
+        use crate::models::directory_cache::SpeciesContext;
+        let mut cached = make_test_image_result("bird");
+        let mut bbox = DetectionBox::new(0.1, 0.1, 0.5, 0.5, 0.96);
+        bbox.species_name = Some("白头鹎".into());
+        bbox.species_confidence = Some(0.91);
+        cached.metadata.detection_bboxes.push(bbox.clone());
+        cached.metadata.focus_score = Some(62);
+        let global = SpeciesContext::new(None, false);
+        let legacy = serde_json::to_value(&cached).unwrap();
+        assert!(legacy.get("speciesContext").is_none());
+        let mut old: ImageResultCache = serde_json::from_value(legacy).unwrap();
+        assert!(old.invalidate_species(global));
+        cached.species_context = Some(global);
+        assert!(!cached.invalidate_species(global));
+        assert_eq!(cached.metadata.detection_bboxes[0], bbox);
+        assert!(
+            cached.invalidate_species(SpeciesContext::new(Some((21.1, 29.3, 97.5, 106.2)), true))
+        );
+        assert_eq!(
+            cached.metadata.detection_bboxes,
+            old.metadata.detection_bboxes
+        );
+        assert_eq!(cached.metadata.detection_bboxes[0].species_name, None);
+        assert_eq!(cached.metadata.detection_bboxes[0].species_confidence, None);
+        assert_eq!(cached.metadata.detection_bboxes[0].confidence, 0.96);
+        assert_eq!(cached.metadata.focus_score, Some(62));
     }
 
     #[tokio::test]

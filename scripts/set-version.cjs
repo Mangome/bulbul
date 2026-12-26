@@ -58,75 +58,73 @@ function incrementPre(pre) {
   return `${prefix}.1`;
 }
 
-// 需要修改的文件列表
-function getFilesToUpdate(targetVersion) {
-  return [
-    {
-      path: path.join(rootDir, 'package.json'),
-      updateFn: (content) => {
-        const obj = JSON.parse(content);
-        obj.version = targetVersion;
-        return JSON.stringify(obj, null, 2) + '\n';
-      }
-    },
-    {
-      path: path.join(rootDir, 'src-tauri', 'Cargo.toml'),
-      updateFn: (content) => {
-        return content.replace(
-          /^(version = ")[\d.]+([-a-zA-Z0-9.]*)"$/m,
-          `$1${targetVersion}$2"`
-        );
-      }
-    },
-    {
-      path: path.join(rootDir, 'src-tauri', 'tauri.conf.json'),
-      updateFn: (content) => {
-        const obj = JSON.parse(content);
-        obj.version = targetVersion;
-        return JSON.stringify(obj, null, 2) + '\n';
-      }
-    }
-  ];
+// 同步包自身的版本，保留依赖版本和文件原有的换行风格。
+function versionFiles(targetVersion) {
+  const version = (value) => {
+    if (typeof value !== 'string') throw new Error('缺少版本字段');
+    return targetVersion;
+  };
+  const update = (content, pattern) => {
+    if (!pattern.test(content)) throw new Error('找不到应用版本字段');
+    return content.replace(pattern, (_, prefix) => prefix + targetVersion + '"');
+  };
+  const json = (content, lock = false) => {
+    const data = JSON.parse(content);
+    data.version = version(data.version);
+    if (lock) data.packages[''].version = version(data.packages[''].version);
+    const newline = content.includes('\r\n') ? '\r\n' : '\n';
+    return JSON.stringify(data, null, 2).replace(/\n/g, newline) + newline;
+  };
+  const files = {
+    'package.json': content => json(content),
+    'package-lock.json': content => json(content, true),
+    'src-tauri/Cargo.toml': content => update(content, /^(\[package\]\r?\nname = "bulbul"\r?\nversion = ")[^"]+"/m),
+    'src-tauri/Cargo.lock': content => update(content, /^(\[\[package\]\]\r?\nname = "bulbul"\r?\nversion = ")[^"]+"/m),
+    'src-tauri/tauri.conf.json': content => json(content),
+  };
+  return Object.entries(files).map(([name, transform]) => {
+    const file = path.join(rootDir, name);
+    const original = fs.readFileSync(file, 'utf8');
+    const next = transform(original);
+    const changed = name.endsWith('.json')
+      ? JSON.stringify(JSON.parse(original)) !== JSON.stringify(JSON.parse(next))
+      : original !== next;
+    return { name, file, original, next, changed };
+  });
 }
 
 function applyVersionUpdate(targetVersion) {
-  const filesToUpdate = getFilesToUpdate(targetVersion);
-  let successCount = 0;
-  let failCount = 0;
-
-  console.log(`\n📝 更新版本号: ${currentVersion} → ${targetVersion}\n`);
-
-  filesToUpdate.forEach(({ path: filePath, updateFn }) => {
-    try {
-      if (!fs.existsSync(filePath)) {
-        console.error(`❌ 文件不存在: ${filePath}`);
-        failCount++;
-        return;
-      }
-      const originalContent = fs.readFileSync(filePath, 'utf-8');
-      const newContent = updateFn(originalContent);
-      fs.writeFileSync(filePath, newContent, 'utf-8');
-      console.log(`✅ 已更新: ${path.relative(rootDir, filePath)}`);
-      successCount++;
-    } catch (error) {
-      console.error(`❌ 更新失败: ${path.relative(rootDir, filePath)}`);
-      console.error(`   错误: ${error.message}`);
-      failCount++;
-    }
-  });
-
-  console.log(`\n📊 结果: ${successCount} 个成功, ${failCount} 个失败`);
-
-  if (failCount > 0) {
-    process.exit(1);
+  const { execFileSync } = require('node:child_process');
+  const tag = 'v' + targetVersion;
+  if (execFileSync('git', ['tag', '--list', tag], { cwd: rootDir, encoding: 'utf8' }).trim()) {
+    throw new Error('已有版本标签 ' + tag);
   }
-
-  console.log(`\n✨ 版本号已成功更新为 ${targetVersion}`);
+  // 在写入之前先解析全部文件，避免某个锁文件缺失时只升了一半。
+  const files = versionFiles(targetVersion).filter(f => f.changed);
+  const written = [];
+  try {
+    for (const item of files) {
+      written.push(item);
+      fs.writeFileSync(item.file, item.next, 'utf8');
+      console.log('已更新 ' + item.name);
+    }
+  } catch (error) {
+    for (const item of written) fs.writeFileSync(item.file, item.original, 'utf8');
+    throw error;
+  }
+  console.log('应用版本已更新为 ' + targetVersion);
 }
 
-// --- 交互式入口 ---
-
 const currentVersion = getCurrentVersion();
+if (process.argv[2] === '--check') {
+  const tag = process.argv[3];
+  const mismatches = versionFiles(currentVersion).filter(f => f.changed).map(f => f.name);
+  if (tag && tag !== 'v' + currentVersion) mismatches.push(tag);
+  if (mismatches.length) throw new Error('与 ' + currentVersion + ' 不一致的版本项 ' + mismatches.join(', '));
+  console.log('发布版本一致 ' + currentVersion);
+  process.exit(0);
+}
+
 const suggestions = suggestVersions(currentVersion);
 
 console.log(`\n当前版本: ${currentVersion}\n`);
@@ -149,8 +147,8 @@ rl.question('请输入版本号（或序号选择建议版本）：', (input) =>
 
   // 支持通过序号选择建议版本
   let targetVersion = trimmed;
-  const index = parseInt(trimmed, 10);
-  if (!isNaN(index) && index >= 1 && index <= suggestions.length) {
+  const index = Number(trimmed);
+  if (Number.isInteger(index) && index >= 1 && index <= suggestions.length) {
     targetVersion = suggestions[index - 1].version;
   }
 

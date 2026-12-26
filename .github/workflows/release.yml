@@ -48,6 +48,10 @@ jobs:
           workspaces: src-tauri
           key: ${{ matrix.rust_target }}
 
+      - name: Check tag and package versions
+        shell: bash
+        run: node scripts/set-version.cjs --check "$GITHUB_REF_NAME"
+
       - name: Install frontend dependencies
         run: npm ci
 
@@ -91,37 +95,24 @@ jobs:
     needs: build
 
     steps:
-      - name: Verify uploaded updater assets
-        shell: pwsh
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Verify draft manifest against downloaded bundles and signatures
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG_NAME: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          $assetOutput = gh release view $env:TAG_NAME --repo $env:GITHUB_REPOSITORY --json assets --jq '.assets[].name'
-          $assetNames = @($assetOutput -split "`n" | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
-
-          if ($assetNames.Count -eq 0) {
-            throw "Release $env:TAG_NAME does not contain any assets."
-          }
-
-          $hasLatestJson = $assetNames -contains 'latest.json'
-          $hasWindowsInstaller = @($assetNames | Where-Object { $_ -match '\.msi$' }).Count -gt 0
-          $hasWindowsSignature = @($assetNames | Where-Object { $_ -match '\.msi\.sig$' }).Count -gt 0
-          $hasMacInstaller = @($assetNames | Where-Object { $_ -match '\.dmg$' }).Count -gt 0
-          $hasMacUpdaterArchive = @($assetNames | Where-Object { $_ -match '\.app\.tar\.gz$' }).Count -gt 0
-          $hasMacUpdaterSignature = @($assetNames | Where-Object { $_ -match '\.app\.tar\.gz\.sig$' }).Count -gt 0
-
-          if (-not $hasLatestJson) {
-            throw 'Release is missing latest.json.'
-          }
-
-          if (-not $hasWindowsInstaller -or -not $hasWindowsSignature) {
-            throw 'Release is missing signed Windows updater assets (.msi and matching .sig).'
-          }
-
-          if (-not $hasMacInstaller -or -not $hasMacUpdaterArchive -or -not $hasMacUpdaterSignature) {
-            throw 'Release is missing signed macOS updater assets (.dmg, .app.tar.gz and .app.tar.gz.sig).'
-          }
-
-          Write-Host 'Verified release assets:'
-          $assetNames | ForEach-Object { Write-Host "- $_" }
+          set -euo pipefail
+          python -m unittest discover -s scripts -p 'test_mirror_release.py'
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json databaseId \
+            --jq '.databaseId' > "$RUNNER_TEMP/release-id"
+          gh api "repos/$GITHUB_REPOSITORY/releases/$(cat "$RUNNER_TEMP/release-id")" > "$RUNNER_TEMP/release.json"
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/assets" \
+            --pattern latest.json --pattern '*.msi' --pattern '*.msi.sig' --pattern '*.dmg' \
+            --pattern '*.app.tar.gz' --pattern '*.app.tar.gz.sig'
+          python scripts/mirror_release.py --verify-draft "$RUNNER_TEMP/release.json" "$RUNNER_TEMP/assets" "$GITHUB_REF_NAME"

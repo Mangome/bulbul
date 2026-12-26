@@ -70,9 +70,7 @@ export async function initSettings(): Promise<void> {
     useGroupingStore.getState().setSimilarityThreshold(saved.similarityThreshold);
     useCanvasStore.getState().setAutoAlignEyes(saved.autoAlignEyes);
     useGroupingStore.getState().setTimeGapSeconds(saved.timeGapSeconds);
-    if (saved.region) {
-      useGeoStore.getState().setRegion(saved.region);
-    }
+    useGeoStore.getState().setRegion(saved.region);
 
     // 订阅变更，自动持久化
     useAppStore.subscribe((state, prev) => {

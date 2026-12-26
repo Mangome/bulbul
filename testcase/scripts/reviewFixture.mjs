@@ -133,7 +133,10 @@ export const reviewFixture = ({ sample, sizes = [12, 1, 4] }) => {
           window.qa.finish({ groups: [], totalImages: 0 });
           return;
         case 'plugin:updater|check':
+          if (window.qa.updateError) throw new Error('HTTP 404');
           return null;
+        case 'get_published_version':
+          return '0.7.15';
         case 'select_export_dir':
           return window.qa.cancel ? null : '/qa/out';
         case 'export_images': {

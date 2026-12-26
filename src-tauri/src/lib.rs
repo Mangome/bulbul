@@ -96,6 +96,7 @@ pub fn run() {
             commands::export_commands::open_export_folder,
             commands::cache_commands::get_cache_size,
             commands::cache_commands::clear_cache,
+            commands::update_commands::get_published_version,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

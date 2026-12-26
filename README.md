@@ -44,7 +44,7 @@ Bulbul 是为观鸟摄影师设计的桌面选片工具。它把连拍照片按�
 ### 鸟种识别与统计
 
 - 在 **更多操作 → 设置** 中开启「鸟种检测框」。绿色框表示鸟种识别置信度达到 85%，橙色框表示达到 50% 但低于 85%，黄色框仅标出鸟的位置。识别置信度与合焦评分是两个独立指标。
-- 在 **更多操作 → 拍摄地域** 中选择拍摄地点，Bulbul 会结合当地的鸟种分布，对已有检测结果重新分类。首次分析未指定地区时，默认参考中国中部的鸟种分布。
+- 在 **更多操作 → 鸟种统计 → 拍摄地域** 切换识别范围。首次使用默认选「中国」，优先考虑国内常见鸟种。选定省份后还会参考当地分布。选择「全球」可关闭地域加权，已保存的地域会保留。切换地域只重算鸟名，保留检测框和合焦分数。
 - 打开 **鸟种统计** 查看每个鸟种出现的照片数。统计只计入识别置信度达到 85% 的鸟种，同一张照片中的同种鸟只计一次。有检测框但没有鸟种达到阈值的照片归入「未识别」。
 
 ### 浏览与快捷键
@@ -129,6 +129,7 @@ Tauri 会自动启动 Vite。单独运行 `npm run dev` 只启动前端服务，
 
 - 前端使用 React 18、TypeScript、Zustand、Canvas 2D 和 Vite 6。
 - 后端使用 Tauri 2 和 Rust，通过 pHash 比较画面相似度，使用拉普拉斯方差评估局部清晰度。
+- 中国鸟种权重来自康奈尔大学鸟类学实验室的 [eBird 观测数据](https://doi.org/10.15468/aomfnb)（经 GBIF，[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)）。[国内实测与计算方法](docs/bird-identification.md)。
 - 鸟类检测使用 [YOLOv8s](https://github.com/ultralytics/ultralytics)，鸟种分类使用来自 [osea_mobile](https://github.com/sun-jiao/osea_mobile)（GPL-3.0）的 ResNet34 模型。模型和物种数据位于 [src-tauri/resources/models](src-tauri/resources/models/)。
 
 ## 许可证
