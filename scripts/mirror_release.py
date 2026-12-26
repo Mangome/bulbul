@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 import re
 import sys
+import threading
+import time
 from urllib.request import Request, urlopen
 
 
@@ -96,21 +98,51 @@ def check_public(url, size):
             raise ValueError(f"Invalid public download or size: {url}")
 
 
+def upload_asset(client, bucket, key, path):
+    """Log the local file position separately from the server's acknowledgement."""
+    size = path.stat().st_size
+    started = time.monotonic()
+    stop = threading.Event()
+    uploader = threading.get_ident()
+    with path.open("rb") as body:
+        def report():
+            while not stop.wait(30):
+                # Show where the SDK is waiting without logging request headers or credentials.
+                code = sys._current_frames()[uploader].f_code
+                location = f"{Path(code.co_filename).name}:{code.co_name}"
+                print(f"PUT pending {key} elapsed={time.monotonic() - started:.0f}s "
+                      f"file_position={body.tell()}/{size} "
+                      f"sdk_retries_total={client.get_retry_exe_times()} at={location}", flush=True)
+
+        print(f"PUT start {key} bytes={size}", flush=True)
+        monitor = threading.Thread(target=report, daemon=True)
+        monitor.start()
+        try:
+            result = client.put_object(Bucket=bucket, Key=key, Body=body, EnableMD5=True,
+                                       CacheControl="public, max-age=31536000, immutable")
+        finally:
+            stop.set()
+            monitor.join()
+    print(f"PUT accepted {key} elapsed={time.monotonic() - started:.1f}s "
+          f"request_id={result.get('x-cos-request-id', 'unknown')}", flush=True)
+
+
 def mirror(client, bucket, region, base_url, release, folder):
     files, aliases, manifest = prepare(release, folder, base_url)
     prefix = f"releases/{release['tag_name']}"
-    for path in files:
+    # Check signed write and anonymous read with an actual small release asset first.
+    for path in sorted(files, key=lambda item: item.suffix != ".sig"):
         key = f"{prefix}/{path.name}"
-        print(f"Uploading {key}", flush=True)
-        with path.open("rb") as body:
-            client.put_object(Bucket=bucket, Key=key, Body=body, EnableMD5=True,
-                              CacheControl="public, max-age=31536000, immutable")
+        upload_asset(client, bucket, key, path)
+        print(f"Public GET start {key}", flush=True)
         check_public(f"{base_url}/{key}", path.stat().st_size)
+        print(f"Public GET verified {key}", flush=True)
 
     # Fixed URLs for manual installs. Updaters always use the versioned files above.
     for name, path in aliases.items():
         key = f"releases/latest/{name}"
         source = {"Bucket": bucket, "Region": region, "Key": f"{prefix}/{path.name}"}
+        print(f"COPY {key}", flush=True)
         client.copy_object(Bucket=bucket, Key=key, CopySource=source,
                            CopyStatus="Replaced", CacheControl="no-cache",
                            ContentType="application/octet-stream")
@@ -118,6 +150,7 @@ def mirror(client, bucket, region, base_url, release, folder):
 
     # Commit the channel pointer last so failed uploads leave the previous update usable.
     key = "releases/latest.json"
+    print(f"PUT manifest {key}", flush=True)
     client.put_object(Bucket=bucket, Key=key, Body=manifest, EnableMD5=True,
                       ContentType="application/json", CacheControl="no-cache")
     with urlopen(f"{base_url}/{key}", timeout=30) as response:

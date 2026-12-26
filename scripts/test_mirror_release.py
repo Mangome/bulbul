@@ -50,6 +50,7 @@ class MirrorTests(unittest.TestCase):
 
         def put(Key, Body, **kwargs):
             objects[Key] = Body if isinstance(Body, bytes) else Body.read()
+            return {"x-cos-request-id": "unit-test"}
 
         def copy(Key, CopySource, **kwargs):
             objects[Key] = objects[CopySource["Key"]]
@@ -69,6 +70,7 @@ class MirrorTests(unittest.TestCase):
         self.client.copy_object.side_effect = copy
         urlopen.side_effect = public
         self.publish()
+        self.assertEqual(list(objects)[:2], [f"releases/v0.7.16/{name}.sig" for name in (WIN, MAC)])
         self.assertEqual(list(objects)[-1], "releases/latest.json")
         self.assertEqual(objects["releases/latest/bulbul-x64.msi"], b"installer")
         self.assertEqual(objects["releases/latest/bulbul-aarch64.dmg"], b"disk image")
@@ -151,4 +153,13 @@ class MirrorTests(unittest.TestCase):
             self.publish()
         self.client.copy_object.assert_not_called()
         self.assertEqual(self.client.put_object.call_count, 1)
-        self.assertEqual(self.client.put_object.call_args.kwargs["Key"], "releases/v0.7.16/" + WIN)
+        self.assertEqual(self.client.put_object.call_args.kwargs["Key"], "releases/v0.7.16/" + WIN + ".sig")
+
+    @patch("mirror_release.urlopen")
+    def test_write_failure_is_distinct_from_public_read_failure(self, urlopen):
+        self.client.put_object.side_effect = PermissionError("denied")
+        with self.assertRaises(PermissionError):
+            self.publish()
+        urlopen.assert_not_called()
+        self.assertEqual(self.client.put_object.call_count, 1)
+        self.client.copy_object.assert_not_called()
