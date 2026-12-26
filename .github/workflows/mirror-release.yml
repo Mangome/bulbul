@@ -5,6 +5,12 @@ on:
     types: [published]
   # 手动重试也只同步 GitHub 当前的最新正式版。
   workflow_dispatch:
+    inputs:
+      upload_threads:
+        description: '并发上传的分块数（每块 1 MiB）'
+        type: choice
+        default: '16'
+        options: ['8', '16', '24', '32']
 
 permissions:
   contents: read
@@ -17,7 +23,8 @@ jobs:
   mirror:
     if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # 跨境上传可能较慢。重跑时复用 COS 上已校验的分块。
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
@@ -52,12 +59,13 @@ jobs:
           python -m unittest discover -s scripts -p 'test_mirror_release.py'
           python -m pip install cos-python-sdk-v5==1.9.47
 
-      - name: Verify and mirror release
+      - name: Upload resumable bundles and publish verified mirror
         if: steps.download.outputs.ready == 'true'
         env:
+          COS_UPLOAD_THREADS: ${{ inputs.upload_threads || '16' }}
           COS_BUCKET: ${{ vars.COS_BUCKET }}
           COS_REGION: ${{ vars.COS_REGION }}
           COS_BASE_URL: ${{ vars.COS_BASE_URL }}
           COS_SECRET_ID: ${{ secrets.COS_SECRET_ID }}
           COS_SECRET_KEY: ${{ secrets.COS_SECRET_KEY }}
-        run: python scripts/mirror_release.py "$RUNNER_TEMP/release.json" "$RUNNER_TEMP/assets"
+        run: python -u scripts/mirror_release.py "$RUNNER_TEMP/release.json" "$RUNNER_TEMP/assets"

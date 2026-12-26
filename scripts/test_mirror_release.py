@@ -4,11 +4,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError
 
-from mirror_release import main, mirror, validate_assets, verify_github_manifest
+from mirror_release import main, mirror, upload_asset, validate_assets, verify_github_manifest
 
 
 BASE = "https://downloads.example.com"
+GITHUB = "https://github.com/Mangome/bulbul/releases/latest/download/latest.json"
 WIN = "bulbul_0.7.16_x64_en-US.msi"
 MAC = "bulbul_aarch64.app.tar.gz"
 DMG = "bulbul_0.7.16_aarch64.dmg"
@@ -42,7 +44,7 @@ class MirrorTests(unittest.TestCase):
 
     def publish(self):
         self.asset("latest.json", json.dumps(self.manifest).encode())
-        mirror(self.client, "bucket", "ap-guangzhou", BASE, self.release, self.folder)
+        mirror(self.client, "bucket", "ap-guangzhou", BASE, self.release, self.folder, GITHUB, 16)
 
     @patch("mirror_release.urlopen")
     def test_signed_urls_and_manual_downloads_before_manifest(self, urlopen):
@@ -57,7 +59,10 @@ class MirrorTests(unittest.TestCase):
 
         def public(request, timeout):
             response = urlopen.return_value.__enter__.return_value
-            if isinstance(request, str):
+            if request == GITHUB:
+                response.status = 200
+                response.read.return_value = (self.folder / "latest.json").read_bytes()
+            elif isinstance(request, str):
                 response.read.return_value = objects[request.removeprefix(BASE + "/")]
             else:
                 body = objects[request.full_url.removeprefix(BASE + "/")]
@@ -81,6 +86,66 @@ class MirrorTests(unittest.TestCase):
             name = WIN if key.startswith("windows") else MAC
             self.assertEqual(entry["url"], f"{BASE}/releases/v0.7.16/{name}")
             self.assertEqual(entry["signature"], self.manifest["platforms"][key]["signature"])
+
+    @patch("mirror_release.urlopen")
+    def test_multipart_settings_and_progress(self, urlopen):
+        path = self.folder / WIN
+        data = b"x" * (1024 * 1024 + 1)
+        path.write_bytes(data)
+        key = f"releases/v0.7.16/{WIN}"
+        url = f"{BASE}/{key}"
+        urlopen.side_effect = HTTPError(url, 404, "missing", {}, None)
+
+        def upload(**kwargs):
+            kwargs["progress_callback"](1024 * 1024, len(data))
+            kwargs["progress_callback"](len(data), len(data))
+            return {"ETag": "complete"}
+
+        self.client.upload_file.side_effect = upload
+        upload_asset(self.client, "bucket", key, path, url, 24)
+        self.assertEqual(urlopen.call_args.args[0].get_method(), "HEAD")
+        self.client.put_object.assert_not_called()
+        args = self.client.upload_file.call_args.kwargs
+        self.assertEqual((args["Key"], args["LocalFilePath"]), (key, str(path)))
+        self.assertEqual((args["PartSize"], args["MAXThread"], args["EnableMD5"]), (1, 24, True))
+        self.assertEqual(args["Metadata"]["x-cos-meta-sha256"], hashlib.sha256(data).hexdigest())
+
+    @patch("mirror_release.urlopen")
+    def test_reuse_requires_size_and_digest(self, urlopen):
+        path = self.folder / WIN
+        data = b"x" * (1024 * 1024 + 1)
+        path.write_bytes(data)
+        digest = hashlib.sha256(data).hexdigest()
+        response = urlopen.return_value.__enter__.return_value
+        response.status = 200
+        self.client.upload_file.return_value = {"ETag": "complete"}
+        for size, sha, expected in [(len(data), digest, 0), (len(data), "other", 1), (1, digest, 1)]:
+            with self.subTest(size=size, sha=sha):
+                self.client.reset_mock()
+                response.headers = {"Content-Length": str(size), "x-cos-meta-sha256": sha}
+                upload_asset(self.client, "bucket", WIN, path, f"{BASE}/{WIN}", 16)
+                self.assertEqual(self.client.upload_file.call_count, expected)
+
+    @patch("mirror_release.check_public")
+    @patch("mirror_release.already_uploaded", return_value=False)
+    def test_incomplete_multipart_does_not_publish(self, already_uploaded, check_public):
+        self.release["assets"] = [a for a in self.release["assets"] if a["name"] != WIN]
+        self.asset(WIN, b"x" * (1024 * 1024 + 1))
+        self.client.upload_file.return_value = {}
+        with self.assertRaisesRegex(ValueError, "completion ETag"):
+            self.publish()
+        self.assertEqual(self.client.put_object.call_count, 2)
+        self.client.copy_object.assert_not_called()
+
+    @patch("mirror_release.check_public")
+    @patch("mirror_release.verify_github_manifest", side_effect=ValueError("superseded"))
+    def test_superseded_release_does_not_switch_aliases_or_manifest(self, verify, check_public):
+        with self.assertRaisesRegex(ValueError, "superseded"):
+            self.publish()
+        verify.assert_called_once_with(self.folder, GITHUB)
+        self.assertEqual(check_public.call_count, 5)
+        self.client.copy_object.assert_not_called()
+        self.assertEqual(self.client.put_object.call_count, 5)
 
     def assert_rejected(self, message):
         with self.assertRaisesRegex(ValueError, message):

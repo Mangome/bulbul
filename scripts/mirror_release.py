@@ -8,7 +8,17 @@ import re
 import sys
 import threading
 import time
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+
+
+PART_MIB = 1
+ASSET_CACHE = "public, max-age=31536000, immutable"
+
+
+def sha256(path):
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
 
 
 def validate_assets(release, folder, base_url=None):
@@ -25,11 +35,8 @@ def validate_assets(release, folder, base_url=None):
         path = folder / name
         if not path.is_file() or not asset["size"] or path.stat().st_size != asset["size"]:
             raise ValueError(f"Missing or incomplete download: {name}")
-        if asset.get("digest"):
-            with path.open("rb") as file:
-                digest = hashlib.file_digest(file, "sha256").hexdigest()
-            if asset["digest"] != f"sha256:{digest}":
-                raise ValueError(f"GitHub digest mismatch: {name}")
+        if asset.get("digest") and asset["digest"] != f"sha256:{sha256(path)}":
+            raise ValueError(f"GitHub digest mismatch: {name}")
         return path
 
     def single(suffix):
@@ -98,28 +105,59 @@ def check_public(url, size):
             raise ValueError(f"Invalid public download or size: {url}")
 
 
-def upload_asset(client, bucket, key, path):
-    """Log the local file position separately from the server's acknowledgement."""
+def already_uploaded(url, size, digest):
+    """Only reuse a complete versioned object marked with the same SHA-256."""
+    try:
+        with urlopen(Request(url, method="HEAD"), timeout=30) as response:
+            return (response.status == 200 and response.headers.get("Content-Length") == str(size)
+                    and response.headers.get("x-cos-meta-sha256") == digest)
+    except HTTPError as error:
+        if error.code != 404:
+            raise
+        return False
+
+
+def upload_asset(client, bucket, key, path, url, threads):
     size = path.stat().st_size
     started = time.monotonic()
-    stop = threading.Event()
-    uploader = threading.get_ident()
-    with path.open("rb") as body:
+    if size <= PART_MIB * 1024 * 1024:
+        print(f"PUT start {key} bytes={size}", flush=True)
+        with path.open("rb") as body:
+            result = client.put_object(Bucket=bucket, Key=key, Body=body, EnableMD5=True,
+                                       CacheControl=ASSET_CACHE)
+    else:
+        digest = sha256(path)
+        if already_uploaded(url, size, digest):
+            print(f"Reuse {key} bytes={size} sha256={digest}", flush=True)
+            return
+
+        # The SDK includes parts reused after checking their size and MD5 in this count.
+        confirmed = 0
+        stop = threading.Event()
+
+        def progress(done, total):
+            nonlocal confirmed
+            confirmed = done
+            if done == total:
+                print(f"All parts ready {key} bytes={done}, completing upload", flush=True)
+
         def report():
             while not stop.wait(30):
-                # Show where the SDK is waiting without logging request headers or credentials.
-                code = sys._current_frames()[uploader].f_code
-                location = f"{Path(code.co_filename).name}:{code.co_name}"
-                print(f"PUT pending {key} elapsed={time.monotonic() - started:.0f}s "
-                      f"file_position={body.tell()}/{size} "
-                      f"sdk_retries_total={client.get_retry_exe_times()} at={location}", flush=True)
+                print(f"Multipart {key} elapsed={time.monotonic() - started:.0f}s "
+                      f"confirmed_or_reused={confirmed}/{size} "
+                      f"sdk_retries_total={client.get_retry_exe_times()}", flush=True)
 
-        print(f"PUT start {key} bytes={size}", flush=True)
+        print(f"Multipart start {key} bytes={size} part_mib={PART_MIB} threads={threads}", flush=True)
         monitor = threading.Thread(target=report, daemon=True)
         monitor.start()
         try:
-            result = client.put_object(Bucket=bucket, Key=key, Body=body, EnableMD5=True,
-                                       CacheControl="public, max-age=31536000, immutable")
+            result = client.upload_file(
+                Bucket=bucket, Key=key, LocalFilePath=str(path), PartSize=PART_MIB,
+                MAXThread=threads, EnableMD5=True, progress_callback=progress,
+                CacheControl=ASSET_CACHE, Metadata={"x-cos-meta-sha256": digest},
+            )
+            if not result.get("ETag"):
+                raise ValueError(f"Missing multipart completion ETag: {key}")
         finally:
             stop.set()
             monitor.join()
@@ -127,17 +165,19 @@ def upload_asset(client, bucket, key, path):
           f"request_id={result.get('x-cos-request-id', 'unknown')}", flush=True)
 
 
-def mirror(client, bucket, region, base_url, release, folder):
+def mirror(client, bucket, region, base_url, release, folder, github_endpoint, threads):
     files, aliases, manifest = prepare(release, folder, base_url)
     prefix = f"releases/{release['tag_name']}"
     # Check signed write and anonymous read with an actual small release asset first.
     for path in sorted(files, key=lambda item: item.suffix != ".sig"):
         key = f"{prefix}/{path.name}"
-        upload_asset(client, bucket, key, path)
+        upload_asset(client, bucket, key, path, f"{base_url}/{key}", threads)
         print(f"Public GET start {key}", flush=True)
         check_public(f"{base_url}/{key}", path.stat().st_size)
         print(f"Public GET verified {key}", flush=True)
 
+    # A new release may have superseded this run during a long upload.
+    verify_github_manifest(folder, github_endpoint)
     # Fixed URLs for manual installs. Updaters always use the versioned files above.
     for name, path in aliases.items():
         key = f"releases/latest/{name}"
@@ -177,11 +217,15 @@ def main():
     endpoints = json.loads(config_file.read_bytes())["plugins"]["updater"]["endpoints"]
     if not base_url.startswith("https://") or endpoints[0] != f"{base_url}/releases/latest.json":
         raise ValueError("COS_BASE_URL must match the primary Tauri updater endpoint")
+    threads = int(os.environ.get("COS_UPLOAD_THREADS", "16"))
+    if not 1 <= threads <= 32:
+        raise ValueError("COS_UPLOAD_THREADS must be between 1 and 32")
     config = CosConfig(Region=region, SecretId=os.environ["COS_SECRET_ID"],
-                       SecretKey=os.environ["COS_SECRET_KEY"], Scheme="https", Timeout=120)
+                       SecretKey=os.environ["COS_SECRET_KEY"], Scheme="https",
+                       Timeout=180, PoolMaxSize=threads)
     release = json.loads(Path(sys.argv[1]).read_bytes())
-    mirror(CosS3Client(config), bucket, region, base_url, release, Path(sys.argv[2]))
-    verify_github_manifest(Path(sys.argv[2]), endpoints[1])
+    mirror(CosS3Client(config, retry=5), bucket, region, base_url, release,
+           Path(sys.argv[2]), endpoints[1], threads)
 
 
 if __name__ == "__main__":
