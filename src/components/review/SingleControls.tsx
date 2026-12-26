@@ -31,10 +31,23 @@ export function SingleControls({ view, groupCount }: { view: Review; groupCount:
   return (
     <div className={s.single} data-quiet={quiet}>
       <div>
-        <button onClick={() => view.switchMode('grid')} title="返回连拍 (F)">
-          <Icon name="collapse" /> 返回连拍
+        <button onClick={view.back} title="返回 (F)">
+          <Icon name="collapse" />{' '}
+          {view.source === 'review'
+            ? '返回已选'
+            : view.source === 'compare'
+              ? '返回对比'
+              : '返回连拍'}
         </button>
         <div>
+          <button
+            aria-label="定位放大"
+            title="定位放大"
+            aria-pressed={zoom.aiming}
+            onClick={() => zoom.setAiming(!zoom.aiming)}
+          >
+            <Icon name="aim" />
+          </button>
           <button
             onClick={() => zoom.toggle(active)}
             aria-label={zoomed ? '恢复全图' : '放大照片'}
@@ -51,6 +64,7 @@ export function SingleControls({ view, groupCount }: { view: Review; groupCount:
         </div>
       </div>
       <div>
+        <span className={s.singleName}>{view.photos.get(active)?.name}</span>
         <button aria-pressed={picked} onClick={() => view.pick(active)} title="切换入选 (空格)">
           <Icon name="check" /> {picked ? '已入选' : '入选'}
         </button>
@@ -58,17 +72,33 @@ export function SingleControls({ view, groupCount }: { view: Review; groupCount:
           <button aria-label="上一张" disabled={index === 0} onClick={() => view.step(-1)}>
             <Icon name="prev" />
           </button>
-          <span>{index + 1} / {hashes.length} 张</span>
-          <button aria-label="下一张" disabled={index === hashes.length - 1} onClick={() => view.step(1)}>
+          <span>
+            {index + 1} / {hashes.length} 张
+          </span>
+          <button
+            aria-label="下一张"
+            disabled={index === hashes.length - 1}
+            onClick={() => view.step(1)}
+          >
             <Icon name="next" />
           </button>
         </div>
         <div>
-          <button aria-label="上一组" disabled={!groupIndex} onClick={() => view.go(groupIndex - 1)}>
+          <button
+            aria-label="上一组"
+            disabled={!groupIndex}
+            onClick={() => view.go(groupIndex - 1)}
+          >
             <Icon name="prev" />
           </button>
-          <span>{groupIndex + 1} / {groupCount} 组</span>
-          <button aria-label="下一组" disabled={groupIndex === groupCount - 1} onClick={() => view.go(groupIndex + 1)}>
+          <span>
+            {groupIndex + 1} / {groupCount} 组
+          </span>
+          <button
+            aria-label="下一组"
+            disabled={groupIndex === groupCount - 1}
+            onClick={() => view.go(groupIndex + 1)}
+          >
             <Icon name="next" />
           </button>
         </div>

@@ -1,9 +1,15 @@
+## Purpose
+
+定义桌面端的活跃选片会话、后台任务和新目录的准备过程，保证选片、元数据、原片路径及导出映射始终归属同一目录。
+
 ## Requirements
 
 ### Requirement: SessionState 结构体定义
-系统 SHALL 定义 `SessionState` 结构体包含以下字段：current_folder (Option<PathBuf>)、filename_hash_map (HashMap<String, String>)、hash_filename_map (HashMap<String, String>)、hash_path_map (HashMap<String, PathBuf>)、metadata_cache (HashMap<String, ImageMetadata>)、phash_cache (HashMap<String, u64>)、image_infos (Option<Vec<ImageInfoWithPhash>>)、group_result (Option<GroupResult>)、processing_state (ProcessingState)、cancel_flag (Arc<AtomicBool>)、cache_dir (PathBuf)、detection_cache (HashMap<String, DetectionCacheEntry>)、**process_results (Option<Vec<ProcessResult>>)**。
+系统 SHALL 使用 SessionState 保存当前目录、文件名与 hash 的双向映射、原片路径、分组输入、分组结果、预览元数据和检测缓存。取消标记与会话绑定。
 
-其中 DetectionCacheEntry 包含：score (Option<u32>)、method (FocusScoringMethod)、bboxes (Vec<DetectionBox>)。
+#### Scenario: 保存单帧评分
+- **WHEN** 收到当前任务的单帧识别结果
+- **THEN** detection_cache 的 DetectionCacheEntry 保存 score、method 和 bboxes，同时更新 metadata_cache 中的对应字段
 
 #### Scenario: SessionState 初始化
 - **WHEN** 调用 `SessionState::new()` 或 `SessionState::default()`
@@ -48,12 +54,16 @@
 - **WHEN** 一个 Tauri Command 声明参数 `state: tauri::State<'_, Arc<Mutex<SessionState>>>`
 - **THEN** SHALL 能成功获取到锁并读写 SessionState
 
-### Requirement: SessionState 重置方法
-系统 SHALL 提供 `SessionState::reset()` 方法，在重新处理文件夹前清空所有映射和缓存数据，重置 processing_state 为 Idle，重置 cancel_flag 为 false。
+### Requirement: 独立准备与原子切换
+系统 SHALL 用 pending_scan 指向正在准备的会话的取消标记，在持锁期间只做校验和替换。last_export 仅记录当前会话最近提交的导出目录。
 
-#### Scenario: 重置后状态
-- **WHEN** SessionState 已有处理结果后调用 `reset()`
-- **THEN** 所有 HashMap SHALL 为空（包括 detection_cache），phash_cache SHALL 为空，image_infos SHALL 为 None，processing_state SHALL 为 Idle，cancel_flag SHALL 为 false，current_folder SHALL 为 None，group_result SHALL 为 None，process_results SHALL 为 None
+#### Scenario: 切换成功
+- **WHEN** 新目录产生有效分组且未被取消
+- **THEN** 替换会话并让旧评分任务停止写入，保留同一个缓存目录
+
+#### Scenario: 切换失败
+- **WHEN** 新流水线取消、异常或没有分组
+- **THEN** 旧的原片路径、检测结果和分组仍可使用
 
 ### Requirement: SessionState 初始化时设置缓存目录
 系统 SHALL 提供 `SessionState::with_cache_dir(cache_dir: PathBuf)` 构造方法，在应用启动时通过 Tauri 路径 API 获取缓存目录并传入。

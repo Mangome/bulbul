@@ -8,7 +8,7 @@
 import type { ImageMetadata, SpeciesStat } from '../types';
 
 /** 鸟种高置信阈值，与 drawDetectionOverlay 保持一致 */
-const SPECIES_HIGH_CONFIDENCE = 0.85;
+export const SPECIES_HIGH_CONFIDENCE = 0.85;
 
 /** "未识别"条目的固定名称 */
 export const UNIDENTIFIED_KEY = '未识别';

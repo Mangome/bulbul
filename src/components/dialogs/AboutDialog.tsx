@@ -1,3 +1,4 @@
+import { useFocusScope } from '../../hooks/useFocusScope';
 // ============================================================
 // 关于对话框 (AboutDialog)
 //
@@ -9,7 +10,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { getVersion } from '@tauri-apps/api/app';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { DURATION, EASE } from '../../utils/motionTokens';
+import { DURATION, EASE, prefersReducedMotion } from '../../utils/motionTokens';
 import appIcon from '../../assets/app-icon.png';
 import cls from './AboutDialog.module.css';
 
@@ -25,7 +26,12 @@ export interface AboutDialogProps {
 function IconClose() {
   return (
     <svg width="12" height="12" viewBox="0 0 15 15" fill="none">
-      <path d="M11.5 3.5l-8 8M3.5 3.5l8 8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+      <path
+        d="M11.5 3.5l-8 8M3.5 3.5l8 8"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+      />
     </svg>
   );
 }
@@ -41,7 +47,12 @@ function IconGithub() {
 function IconXiaohongshu() {
   return (
     <svg width="14" height="14" viewBox="0 0 15 15" fill="none">
-      <path d="M4 2.5v10M7.5 2.5v10M4 7.5h7M4 4.5h7M4 10.5h7" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" />
+      <path
+        d="M4 2.5v10M7.5 2.5v10M4 7.5h7M4 4.5h7M4 10.5h7"
+        stroke="currentColor"
+        strokeWidth="1.1"
+        strokeLinecap="round"
+      />
     </svg>
   );
 }
@@ -49,6 +60,8 @@ function IconXiaohongshu() {
 // ─── 组件 ─────────────────────────────────────────────
 
 export function AboutDialog({ open, onClose }: AboutDialogProps) {
+  const reduced = prefersReducedMotion();
+  const scope = useFocusScope<HTMLDivElement>(open);
   const [version, setVersion] = useState('');
 
   useEffect(() => {
@@ -78,19 +91,23 @@ export function AboutDialog({ open, onClose }: AboutDialogProps) {
       {open && (
         <motion.div
           className={cls.overlay}
-          initial={{ opacity: 0 }}
+          initial={reduced ? false : { opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: DURATION.normal, ease: EASE.standard }}
+          transition={{ duration: reduced ? 0 : DURATION.normal, ease: EASE.standard }}
         >
           <div className={cls.backdrop} onClick={onClose} />
 
           <motion.div
+            role="dialog"
+            aria-label="关于 Bulbul"
+            aria-modal="true"
+            ref={scope}
             className={cls.dialog}
-            initial={{ opacity: 0, scale: 0.96, y: 4 }}
+            initial={reduced ? false : { opacity: 0, scale: 0.96, y: 4 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: DURATION.normal, ease: EASE.outQuint }}
+            transition={{ duration: reduced ? 0 : DURATION.normal, ease: EASE.outQuint }}
           >
             <button className={cls.closeBtn} onClick={onClose} aria-label="关闭">
               <IconClose />
@@ -109,7 +126,9 @@ export function AboutDialog({ open, onClose }: AboutDialogProps) {
               <div className={cls.contactList}>
                 {/* GitHub — 可点击跳转 */}
                 <button className={cls.contactLink} onClick={handleOpenGithub}>
-                  <span className={cls.contactIcon}><IconGithub /></span>
+                  <span className={cls.contactIcon}>
+                    <IconGithub />
+                  </span>
                   <div>
                     <div className={cls.contactLabel}>GitHub</div>
                     <div className={cls.contactValue}>Mangome/bulbul</div>
@@ -118,7 +137,9 @@ export function AboutDialog({ open, onClose }: AboutDialogProps) {
 
                 {/* 小红书 — 可点击跳转 */}
                 <button className={cls.contactLink} onClick={handleOpenXiaohongshu}>
-                  <span className={cls.contactIcon}><IconXiaohongshu /></span>
+                  <span className={cls.contactIcon}>
+                    <IconXiaohongshu />
+                  </span>
                   <div>
                     <div className={cls.contactLabel}>小红书</div>
                     <div className={cls.contactValue}>Mango</div>

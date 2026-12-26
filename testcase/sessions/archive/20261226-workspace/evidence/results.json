@@ -1,0 +1,142 @@
+{
+  "TC-001": [
+    " Test Files  27 passed (27)",
+    "      Tests  266 passed (266)",
+    "   Duration  7.94s (transform 3.66s, setup 0ms, collect 9.38s, tests 2.38s, environment 22.76s, prepare 4.17s)"
+  ],
+  "TC-002": [
+    "npm notice run tsc && vite build",
+    "dist/index.html                            0.64 kB │ gzip:  0.35 kB",
+    "✓ built in 2.00s"
+  ],
+  "TC-003": [
+    "    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.03s"
+  ],
+  "TC-004": [
+    "test commands::process_commands::tests::scan_is_atomic_and_invalidates_previous_workers_only_on_commit ... ok",
+    "test core::bird_detection::tests::test_real_model_detection_with_nef ... ok",
+    "test result: ok. 268 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.65s",
+    "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+    "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+  ],
+  "TC-005": [
+    "    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.14s"
+  ],
+  "TC-006": [
+    "PASS · 12 帧整组 / 选片焦点 / 目录拒绝与回退 / 地域 / 高清重试 / 1000 帧首尾往返 / 窄屏 / 减少动态 / 设置重分组 / 全选 / 不留 / 短组平移 / 清空确认 / 12 帧跨屏 / 捏合两条路径 / 稳定定位 / 图钉 / 单帧 / 复核定位 / 撤销 / 导出取消与重试 / 目录隔离"
+  ],
+  "TC-007": [
+    "{ label: 'main' }",
+    "{",
+    "  groups: [ 1, 1, 12 ],",
+    "  totalImages: 14,",
+    "  progress: [",
+    "    'processing',",
+    "    'analyzing',",
+    "    'grouping',",
+    "    'completed',",
+    "    'focus_scoring'",
+    "  ]",
+    "}",
+    "{",
+    "  scoreConsistent: true,",
+    "  selected: [ 'burst00.jpg', 'raw.NEF' ],",
+    "  scores: 6,",
+    "  exported: 3,",
+    "  raw: [ 4928, 3264 ],",
+    "  regroup: 3",
+    "}",
+    "{ label: 'main' }",
+    "{ groups: [ 1, 1, 12 ], totalImages: 14, progress: [] }",
+    "{ done: true, reopened: 14 }",
+    "PASS · Tauri / 真实预览 / 空与失败目录回退 / 滚动 / 跨组复核 / 重分组 / 导出逐字节一致 / 同名保护 / 缓存重开"
+  ],
+  "TC-008": [
+    "baseline { complete: 6, scroll: 456, p95Ms: 21 }",
+    "workspace { complete: 12, scroll: 0, p95Ms: 17 }",
+    "PASS EXIF 1-8",
+    "PASS 520x460-1",
+    "PASS 920x640-1",
+    "PASS 1280x800-1.25",
+    "PASS 1280x800-1.5",
+    "PASS 1920x1080-1",
+    "PASS two-finger pinch",
+    "PASS phone",
+    "PASS · 亮暗 / 缩放 / 触控 / 焦点 / 连翻 / 三张同步 / 长组回位"
+  ],
+  "TC-009": {
+    "before": {
+      "items": 68,
+      "passed": 15,
+      "failed": 53
+    },
+    "after": {
+      "items": 68,
+      "passed": 21,
+      "failed": 47
+    },
+    "scope": [
+      "session-state",
+      "animation-transitions",
+      "burst-review",
+      "grouping-settings",
+      "processing-pipeline",
+      "export-progress-ui",
+      "window-management",
+      "image-selection-interaction",
+      "keyboard-shortcuts",
+      "batch-export"
+    ],
+    "violations": [],
+    "newFailures": [],
+    "remaining": [
+      "auto-update-check",
+      "bird-detection",
+      "build-packaging",
+      "cache-management",
+      "canvas-2d-drawing-primitives",
+      "canvas-2d-rendering-engine",
+      "canvas-image-item",
+      "canvas2d-dot-background",
+      "canvas2d-group-title",
+      "canvas2d-image-item",
+      "common-ui-components",
+      "data-models",
+      "detection-overlay-toggle",
+      "detection-overlay-ui",
+      "detection-storage",
+      "dot-background",
+      "error-boundary",
+      "exif-metadata",
+      "file-cache",
+      "file-commands",
+      "floating-control-bar",
+      "floating-group-list",
+      "focus-score",
+      "focus-scoring-by-region",
+      "frontend-progress",
+      "frontend-structure",
+      "frontend-types",
+      "grouping-algorithm",
+      "image-bitmap-cache",
+      "image-commands",
+      "image-histogram",
+      "infinite-canvas",
+      "ipc-services",
+      "magnifier-overlay",
+      "nef-parser",
+      "path-utils",
+      "phash-algorithm",
+      "raw-processor",
+      "result-cache",
+      "rust-module-structure",
+      "similarity-calculation",
+      "tauri-config",
+      "theme-system",
+      "thumbnail-grid-layout",
+      "toast-notification",
+      "viewport-virtualization",
+      "zustand-stores"
+    ]
+  }
+}

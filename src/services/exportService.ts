@@ -24,6 +24,10 @@ export async function selectExportDir(): Promise<string | null> {
   return await invoke<string | null>('select_export_dir');
 }
 
+export function openExportFolder() {
+  return invoke<void>('open_export_folder');
+}
+
 /** 导出图片 */
 export async function exportImages(
   hashes: string[],

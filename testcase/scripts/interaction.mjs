@@ -1,3 +1,4 @@
+import { reviewFixture } from './reviewFixture.mjs';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync } from 'node:fs';
 import { createServer } from 'vite';
@@ -30,153 +31,16 @@ try {
     await page.screenshot({ path: output + '/' + name + '.png' });
   };
   // Render the actual React entry. Only the native boundary is substituted.
-  await page.addInitScript(
-    ({ sample }) => {
-      const callbacks = new Map(),
-        listeners = new Map();
-      const fixtures = [12, 1, 4].map((n, i) => {
-        const hashes = Array.from({ length: n }, (_, j) => i + '-' + j);
-        return {
-          id: [80, 7, 119][i],
-          name: '分组 ' + i,
-          imageCount: n,
-          avgSimilarity: 95,
-          representativeHash: hashes[0],
-          pictureHashes: hashes,
-          pictureNames: hashes.map((h) => 'DSC_' + h + '.NEF'),
-          picturePaths: [],
-        };
-      });
-      const meta = Object.fromEntries(
-        fixtures.flatMap((g) =>
-          g.pictureHashes.map((hash) => [
-            hash,
-            {
-              imageWidth: hash.startsWith('2-') ? 478 : 1500,
-              imageHeight: hash.startsWith('2-') ? 850 : 1000,
-              orientation: 1,
-              focusScore: hash === '1-0' ? null : 73 + Number(hash.split('-')[1]),
-              focusScoreMethod: hash === '1-0' ? 'Undetected' : 'BirdRegion',
-              detectionBboxes:
-                hash === '1-0' ? [] : [{ x1: 0.32, y1: 0.15, x2: 0.57, y2: 0.38, confidence: 0.9 }],
-              histogramR: [1, 2, 3],
-              histogramG: [],
-              histogramB: [],
-            },
-          ]),
-        ),
-      );
-      let next = 0;
-      window.qa = {
-        exports: [],
-        pickers: 0,
-        opened: [],
-        emit: (event, payload) => {
-          for (const id of listeners.get(event) ?? []) callbacks.get(id)?.({ event, payload, id });
-        },
-      };
-      window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
-      window.__TAURI_INTERNALS__ = {
-        metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
-        transformCallback(fn) {
-          callbacks.set(++next, fn);
-          return next;
-        },
-        unregisterCallback(id) {
-          callbacks.delete(id);
-        },
-        convertFileSrc: (path) => path,
-        async invoke(cmd, args = {}) {
-          switch (cmd) {
-            case 'plugin:event|listen': {
-              if (!listeners.has(args.event)) listeners.set(args.event, new Set());
-              listeners.get(args.event).add(args.handler);
-              return args.handler;
-            }
-            case 'plugin:event|unlisten':
-              return listeners.get(args.event)?.delete(args.eventId);
-            case 'get_folder_info':
-              return { name: '晨间观鸟', path: args.path, imageCount: 17, fileCount: 17 };
-            case 'process_folder':
-              window.qa.opened.push(args.folderPath);
-              if (args.folderPath === '/qa/离线') throw Error('找不到目录');
-              if (args.folderPath === '/qa/空白') return { groups: [], totalImages: 0 };
-              if (args.folderPath === '/qa/取消') {
-                return new Promise((resolve) => { window.qa.finish = resolve; });
-              }
-              if (args.folderPath.endsWith('另一目录')) {
-                const pictureHashes = Array.from({ length: 1000 }, (_, i) => 'large-' + i);
-                return {
-                  groups: [
-                    {
-                      ...fixtures[0],
-                      pictureHashes,
-                      pictureNames: pictureHashes,
-                      representativeHash: pictureHashes[0],
-                      imageCount: 1000,
-                    },
-                  ],
-                  totalImages: 1000,
-                };
-              }
-              return { groups: fixtures, totalImages: 17 };
-            case 'get_batch_metadata':
-              return meta;
-            case 'get_image_url':
-              return sample
-                ? args.hash.startsWith('2-')
-                  ? '/temp/qa/bird1.jpg'
-                  : '/temp/qa/bird0.jpg'
-                : '/src/assets/app-icon.png';
-            case 'plugin:fs|exists':
-              return !!sessionStorage.settings;
-            case 'plugin:fs|read_text_file':
-              return Array.from(new TextEncoder().encode(sessionStorage.settings));
-            case 'plugin:fs|write_text_file':
-              sessionStorage.settings = new TextDecoder().decode(args);
-              return;
-            case 'cancel_processing':
-              window.qa.emit('processing-progress', { state: 'cancelled' });
-              window.qa.finish({ groups: [], totalImages: 0 });
-              return;
-            case 'plugin:updater|check':
-              return null;
-            case 'select_export_dir':
-              return window.qa.cancel ? null : '/qa/out';
-            case 'export_images': {
-              window.qa.exports.push(args);
-              const failed = window.qa.exports.length === 1 ? [args.hashes[0]] : [];
-              return {
-                failedHashes: failed,
-                failedFiles: failed.map((h) => h + ' 读取失败'),
-                exportedCount: args.hashes.length - failed.length,
-                totalCount: args.hashes.length,
-                targetDir: args.targetDir,
-              };
-            }
-            case 'select_folder':
-              window.qa.pickers++;
-              if (sessionStorage.cancelPicker) return null;
-              return sessionStorage.settings ? '/qa/另一目录' : '/qa/晨间观鸟';
-            case 'plugin:app|version':
-              return '0.0.0';
-            case 'get_cache_size':
-              return { totalSize: 0, fileCount: 0 };
-            case 'regroup':
-              window.qa.regroup = args;
-              return { groups: fixtures.slice().reverse(), totalImages: 17 };
-            default:
-              return null;
-          }
-        },
-      };
-    },
-    { sample: existsSync(output + '/bird0.jpg') && existsSync(output + '/bird1.jpg') },
-  );
+  await page.addInitScript(reviewFixture, {
+    sample: existsSync(output + '/bird0.jpg') && existsSync(output + '/bird1.jpg'),
+  });
   await page.goto('http://127.0.0.1:' + server.httpServer.address().port);
   await photo('0-0').waitFor();
   assert.equal(await page.evaluate(() => window.qa.pickers), 1);
-  assert.equal(await page.evaluate(() => JSON.parse(sessionStorage.settings).lastFolder), '/qa/晨间观鸟');
+  assert.equal(
+    await page.evaluate(() => JSON.parse(sessionStorage.settings).lastFolder),
+    '/qa/晨间观鸟',
+  );
   await page.reload();
   await photo('0-0').waitFor();
   assert.equal(await page.evaluate(() => window.qa.pickers), 0);
@@ -192,7 +56,32 @@ try {
   const finder = page.locator('[data-finder]');
   const pose = () => finder.locator('i').getAttribute('style');
   await shot('initial');
-  await button('单张查看').click();
+  assert.equal(await page.locator('[data-frame]').count(), 12);
+  const available = await page
+    .locator('[data-viewport]')
+    .evaluate((el) => [el.scrollHeight, el.clientHeight]);
+  assert.equal(available[0], available[1]);
+  await page.locator('nav [aria-label^="第 2 组"]').click();
+  await key('Space');
+  await count(1);
+  await key('Control+z');
+  await page.locator('nav [aria-label^="第 1 组"]').click();
+  await photo('0-0').click();
+  await photo('0-2').click();
+  await key('c');
+  assert.equal(await current('left'), '0-2');
+  assert.equal(await current('right'), '0-0');
+  await photo('0-2').click();
+  await count(1);
+  await key('Space');
+  await count(0);
+  await button('只看已选').click();
+  await page.getByText('本组没有其他入选').waitFor();
+  await button('看全组').first().click();
+  await key('Escape');
+  await key('ArrowLeft');
+  await key('ArrowLeft');
+  await button('单张').click();
   await page.locator('[data-mode="single"]').waitFor();
   await key('ArrowRight');
   await photo('0-1').waitFor();
@@ -214,6 +103,9 @@ try {
   await key('c');
   assert.equal(await current('left'), '0-0');
   await key('Escape');
+  await page.locator('[data-mode="single"]').waitFor();
+  await key('Escape');
+  await button('看大图').click();
   await photo('0-0').hover();
   await wait(380);
   assert.equal(await finder.count(), 0);
@@ -267,7 +159,14 @@ try {
   await page.mouse.up();
   await count(0);
   await finder.waitFor();
-  await button('固定右图').click();
+  await button('微调候选').click();
+  const beforeLeft = await photo('0-0').locator('span').first().getAttribute('style');
+  await photo('0-11').hover();
+  await page.mouse.wheel(0, 64);
+  await wait(140);
+  assert.equal(await photo('0-0').locator('span').first().getAttribute('style'), beforeLeft);
+  await button('重新联动').click();
+  await button('交换参照图').click();
   await wait(250);
   assert.equal(await current('left'), '0-11');
   await key('ArrowRight');
@@ -285,7 +184,7 @@ try {
   await key('z');
   await finder.waitFor();
   await key('Escape');
-  await button('更多操作').click();
+  await button('本组操作').click();
   await button('本组不留').click();
   await page.locator('nav [aria-label*="不留"]').waitFor();
   await key('Control+z');
@@ -297,14 +196,18 @@ try {
   await button('已选 2').click();
   await shot('review');
   await button('取消入选 DSC_2-0.NEF').click();
+  await page.getByText('已取消', { exact: true }).waitFor();
   await count(1);
   await key('Control+z');
   await count(2);
-  await button('更多操作').click();
   await button('清空已选…').click();
   await key('Escape');
   await count(2);
-  await button('定位 DSC_0-1.NEF').click();
+  await key('f');
+  await page.locator('[data-mode="single"]').waitFor();
+  await key('Escape');
+  await page.locator('[data-mode="review"]').waitFor();
+  await button('定位原组 DSC_0-1.NEF').click();
   await wait(250);
   assert.equal(await photo('0-1').getAttribute('aria-pressed'), 'true');
   await key('h');
@@ -316,6 +219,20 @@ try {
   await button('深色外观').click();
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
   await shot('dark');
+  await page.evaluate(() => {
+    window.qa.low = '0-1';
+  });
+  await key('f');
+  await button('仅中图 · 重试').waitFor();
+  await page.evaluate(() => {
+    window.qa.low = '';
+  });
+  await button('仅中图 · 重试').click();
+  await page
+    .getByText(/内嵌预览/)
+    .first()
+    .waitFor();
+  await key('Escape');
   await page.mouse.move(236, 239);
   await page.mouse.wheel(0, -40);
   await photo('0-0').evaluate((el) => {
@@ -347,6 +264,14 @@ try {
   await finder.waitFor();
   await key('Escape');
   await page.evaluate(() => {
+    window.qa.decline = true;
+    window.qa.emit('tauri://close-requested', {});
+  });
+  await page.waitForFunction(() => window.qa.confirms.some((m) => m.includes('尚未导出')));
+  assert.equal(await page.evaluate(() => !!window.qa.closed), false);
+  await page.evaluate(() => {
+    window.qa.confirms = [];
+    window.qa.decline = false;
     window.qa.cancel = true;
   });
   await button('导出').click();
@@ -361,12 +286,46 @@ try {
   assert.deepEqual(first.hashes, ['0-1', '2-0']);
   assert.deepEqual(last.hashes, ['0-1']);
   assert.equal(last.targetDir, first.targetDir);
-  await wait(615);
+  await page
+    .getByText(/已复制 1 张 · 打开目录/)
+    .first()
+    .click();
+  await page.waitForFunction(() => window.qa.receipt);
+  await page.evaluate(() => {
+    window.qa.slowExport = true;
+  });
+  await key('Control+e');
+  await page.getByRole('status', { name: '正在复制原片' }).waitFor();
+  await key('Space');
+  await key('Control+e');
+  await key('Control+o');
+  assert.deepEqual(
+    await page.evaluate(() => [window.qa.exports.length, window.qa.pickers]),
+    [3, 0],
+  );
+  await page.evaluate(() => window.qa.finishExport());
+  await page.getByRole('status', { name: '正在复制原片' }).waitFor({ state: 'hidden' });
   await count(2);
   await button('更多操作').click();
   await button('设置').click();
   await page.getByRole('slider', { name: '相似度阈值' }).click();
   await page.waitForFunction(() => window.qa.regroup);
+  const slider = page.getByRole('slider', { name: '相似度阈值' });
+  const applied = await slider.getAttribute('aria-valuenow');
+  await page.evaluate(() => {
+    window.qa.groupError = true;
+  });
+  await slider.press('ArrowRight');
+  await page.getByText('重分组失败，已还原').first().waitFor();
+  assert.equal(await slider.getAttribute('aria-valuenow'), applied);
+  await page.evaluate(() => {
+    window.qa.groupError = false;
+  });
+  await button('重试').click();
+  await page
+    .getByText(/保留 2 张入选/)
+    .first()
+    .waitFor();
   await page.getByLabel('直方图开关').click();
   await button('关闭设置').click();
   await page.locator('[aria-label="RGB 直方图"]').first().waitFor();
@@ -374,15 +333,27 @@ try {
   await count(2);
   await wait(300);
   await button('更多操作').click();
+  await button('鸟种统计').click();
+  await page.getByRole('button', { name: /拍摄地域/ }).click();
+  await page.getByLabel('搜索地域').fill('广东');
+  await page.getByRole('button', { name: /广东/ }).first().click();
+  await page.waitForFunction(() => window.qa.region?.minLat > 0);
+  await key('Escape');
   await button('分组总览').click();
-  await page.locator('[data-filmstrip-index="0"]').click();
+  await page
+    .getByRole('dialog', { name: '分组总览' })
+    .getByRole('button', { name: /已选/ })
+    .click();
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: /第 1 组/ })
+    .click();
   await photo('2-0').waitFor();
   await key('Control+a');
   await count(5);
   await key('Control+z');
   await count(2);
   await button('已选 2').click();
-  await button('更多操作').click();
   await button('清空已选…').click();
   await button('清空标记').click();
   await count(0);
@@ -390,6 +361,18 @@ try {
   await count(2);
   await key('Escape');
   await page.emulateMedia({ reducedMotion: 'reduce' });
+  await button('更多操作').click();
+  await button('设置').click();
+  const settings = page.getByRole('dialog', { name: '设置' });
+  await settings.waitFor();
+  assert.equal(
+    await settings.evaluate((el) => {
+      const transform = getComputedStyle(el).transform;
+      return transform === 'none' || new DOMMatrixReadOnly(transform).isIdentity;
+    }),
+    true,
+  );
+  await key('Escape');
   await page.setViewportSize({ width: 780, height: 620 });
   await key('z');
   await finder.waitFor();
@@ -409,7 +392,35 @@ try {
   }
   await key('Escape');
   await page.setViewportSize({ width: 1280, height: 800 });
-  await button('更多操作').click();
+  await page.evaluate(() => {
+    window.qa.decline = true;
+  });
+  await key('Control+o');
+  await page.waitForFunction(() => window.qa.confirms.length === 1);
+  assert.equal(await page.evaluate(() => window.qa.opened.length), 1);
+  await count(2);
+  await page.evaluate(() => {
+    window.qa.decline = false;
+    window.qa.emit('tauri://drag-drop', { paths: ['/qa/离线'], position: { x: 1, y: 1 } });
+  });
+  await page.waitForFunction(() => window.qa.opened.at(-1) === '/qa/离线');
+  await page
+    .getByText(/读取失败，已保留/)
+    .first()
+    .waitFor();
+  await count(2);
+  await page.evaluate(() => {
+    window.qa.destination = '/qa/取消';
+  });
+  await key('Control+o');
+  await page.waitForFunction(() => !!window.qa.finish);
+  await key('Escape');
+  await page.waitForFunction(() => !document.querySelector('[data-mode]').inert);
+  await count(2);
+  await page.evaluate(() => {
+    window.qa.destination = '';
+  });
+  await button('目录操作').click();
   await button('切换目录').click();
   await button('已选 0').waitFor();
   await count(0);
@@ -430,7 +441,11 @@ try {
   await key('ArrowRight');
   await page.locator('nav [aria-current=true][aria-label="large-1"]').waitFor();
   await count(0);
-  for (const [folder, message] of [['离线', '无法读取照片'], ['空白', '当前文件夹中没有可用照片'], ['取消', '已取消处理']]) {
+  for (const [folder, message] of [
+    ['离线', '无法读取照片'],
+    ['空白', '当前目录没有可用照片'],
+    ['取消', '已取消处理'],
+  ]) {
     await page.evaluate((name) => {
       sessionStorage.settings = JSON.stringify({ lastFolder: '/qa/' + name });
     }, folder);
@@ -441,14 +456,17 @@ try {
     }
     await page.getByText(message, { exact: false }).waitFor();
     assert.equal(await page.evaluate(() => window.qa.pickers), 0);
-    assert.equal(await page.evaluate(() => JSON.parse(sessionStorage.settings).lastFolder), '/qa/' + folder);
+    assert.equal(
+      await page.evaluate(() => JSON.parse(sessionStorage.settings).lastFolder),
+      '/qa/' + folder,
+    );
   }
   await page.evaluate(() => {
     sessionStorage.removeItem('settings');
     sessionStorage.cancelPicker = '1';
   });
   await page.reload();
-  await page.getByText('也可以直接拖入照片文件夹').waitFor();
+  await page.getByText('拖入照片文件夹').waitFor();
   assert.equal(await page.evaluate(() => window.qa.pickers), 1);
   await page.evaluate(() => {
     window.qa.emit('tauri://drag-drop', { paths: ['/qa/拖入'], position: { x: 50, y: 40 } });
@@ -457,7 +475,7 @@ try {
   assert.deepEqual(await page.evaluate(() => window.qa.opened), ['/qa/拖入']);
   assert.deepEqual(errors, []);
   console.log(
-    'PASS · 1000 帧首尾往返 / 窄屏 / 减少动态 / 设置重分组 / 全选 / 不留 / 短组平移 / 清空确认 / 12 帧跨屏 / 捏合两条路径 / 稳定定位 / 图钉 / 单帧 / 复核定位 / 撤销 / 导出取消与重试 / 目录隔离',
+    'PASS · 12 帧整组 / 选片焦点 / 目录拒绝与回退 / 地域 / 高清重试 / 1000 帧首尾往返 / 窄屏 / 减少动态 / 设置重分组 / 全选 / 不留 / 短组平移 / 清空确认 / 12 帧跨屏 / 捏合两条路径 / 稳定定位 / 图钉 / 单帧 / 复核定位 / 撤销 / 导出取消与重试 / 目录隔离',
   );
 } finally {
   await browser?.close();

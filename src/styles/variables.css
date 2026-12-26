@@ -12,6 +12,11 @@
 ============================================================================ */
 
 :root {
+  --review-stage: #e3e6ea;
+  --review-tools: #f8f9fb;
+  --review-mark: #1668bb;
+  --review-cursor: #223449;
+  --review-preview: #101215;
   /* ────────────────────────────────────────────────────────────────
      主色调系统 (深靛蓝 - 专业工作室)
   ──────────────────────────────────────────────────────────────── */
@@ -50,8 +55,8 @@
      中性色系 (高对比度，文字清晰)
   ──────────────────────────────────────────────────────────────── */
   --color-text-primary: #1D1D1F;
-  --color-text-secondary: #6E6E73;
-  --color-text-muted: #7C7C82;
+  --color-text-secondary: #545d68;
+  --color-text-muted: #596471;
   --color-text-inverse: #FFFFFF;
   --color-bg-primary: #FFFFFF;
   --color-bg-secondary: #F5F5F7;
@@ -219,6 +224,10 @@
 ════════════════════════════════════════════════════════════════════════════ */
 
 [data-theme="dark"] {
+  --review-stage: #151719;
+  --review-tools: #25292e;
+  --review-mark: #61adff;
+  --review-cursor: #f6f9ff;
   /* ────────────────────────────────────────────────────────────────
      主色调系统 (亮蓝)
   ──────────────────────────────────────────────────────────────── */
@@ -258,7 +267,7 @@
   ──────────────────────────────────────────────────────────────── */
   --color-text-primary: #F5F5F7;
   --color-text-secondary: #A1A1A6;
-  --color-text-muted: #7C7C82;
+  --color-text-muted: #adb6c0;
   --color-text-inverse: #FFFFFF;
   --color-bg-primary: #1C1C1E;
   --color-bg-secondary: #242426;

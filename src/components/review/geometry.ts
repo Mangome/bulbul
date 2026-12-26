@@ -52,15 +52,70 @@ export function subject(meta?: ImageMetadata): Point {
     : center;
 }
 
+function bird(meta?: ImageMetadata) {
+  if (!meta?.detectionBboxes.length) return;
+  return orientedBoxes(meta)
+    .filter((b) => b.x2 > b.x1 && b.y2 > b.y1)
+    .sort((a, b) => b.confidence - a.confidence)[0];
+}
+
+// Freeze a normalized point in each oriented bird box at the start of inspection.
+export function inspect(
+  hashes: string[],
+  data: Map<string, ImageMetadata>,
+  hash: string,
+  at?: Point,
+): Lens {
+  const source = bird(data.get(hash));
+  const relative =
+    at && source && at.x >= source.x1 && at.x <= source.x2 && at.y >= source.y1 && at.y <= source.y2
+      ? {
+          x: (at.x - source.x1) / (source.x2 - source.x1),
+          y: (at.y - source.y1) / (source.y2 - source.y1),
+        }
+      : null;
+  const anchors = new Map<string, Point>();
+  let span = 0;
+  for (const h of hashes) {
+    const box = bird(data.get(h));
+    if (box) span = Math.max(span, box.x2 - box.x1, box.y2 - box.y1);
+    anchors.set(
+      h,
+      relative && box
+        ? { x: box.x1 + relative.x * (box.x2 - box.x1), y: box.y1 + relative.y * (box.y2 - box.y1) }
+        : (at ?? subject(data.get(h))),
+    );
+  }
+  return { ...fit, anchors, scale: at ? 4 : span ? clamp(0.88 / span, 1, 7) : 1.7 };
+}
+
+export function bestFocus(hashes: string[], data: Map<string, ImageMetadata>) {
+  let best = -1,
+    winner = '';
+  for (const hash of hashes) {
+    const meta = data.get(hash);
+    if (!meta?.focusScoreMethod) return '';
+    if (meta.focusScore == null) continue;
+    const score = Math.round(meta.focusScore);
+    if (score === best) winner = '';
+    if (score > best) {
+      best = score;
+      winner = hash;
+    }
+  }
+  return winner;
+}
+
 export interface Lens {
   scale: number;
   offset: Point;
   anchors: Map<string, Point>;
+  independent?: { hash: string; point: Point };
 }
 export const fit: Lens = { scale: 1, offset: { x: 0, y: 0 }, anchors: new Map() };
 export const anchor = (lens: Lens, hash: string) => lens.anchors.get(hash) ?? center;
 export function crop(lens: Lens, hash: string) {
-  const p = anchor(lens, hash);
+  const p = lens.independent?.hash === hash ? lens.independent.point : anchor(lens, hash);
   const edge = 0.5 / lens.scale;
   return {
     x: clamp(p.x + lens.offset.x, edge, 1 - edge),
@@ -72,6 +127,18 @@ export function position(lens: Lens, hash: string, target: Point, scale = lens.s
   if (scale <= 1.005) return fit;
   const a = anchor(lens, hash);
   const edge = 0.5 / scale;
+  if (lens.independent?.hash === hash)
+    return {
+      ...lens,
+      scale,
+      independent: {
+        hash,
+        point: {
+          x: clamp(target.x, edge, 1 - edge) - lens.offset.x,
+          y: clamp(target.y, edge, 1 - edge) - lens.offset.y,
+        },
+      },
+    };
   return {
     ...lens,
     scale,
@@ -120,39 +187,68 @@ export function grid(
   w: number,
   h: number,
   pair: boolean,
+  detail = false,
+  caption = 0,
 ) {
-  const gap = 10;
+  const gap = 8;
   const n = hashes.length;
-  const portrait = ratio(metadata.get(hashes[0])) < 1;
-  const cols = pair
-    ? w < 510
-      ? 1
-      : 2
-    : Math.max(
-        1,
-        Math.min(n, w < 540 ? 1 : w < 790 ? 2 : portrait || (w > 1300 && n > 6) ? 4 : n === 4 ? 2 : 3),
-      );
-  const rows = Math.ceil(n / cols);
-  const visible = Math.max(1, Math.min(2, rows));
-  const maxHeight = Math.max(1, (h - (visible - 1) * gap) / visible);
-  const tiles: Tile[] = [];
-  let top = 0;
-  for (let i = 0; i < n; i += cols) {
-    const row = hashes.slice(i, i + cols);
-    const aspects = row.map((hash) => ratio(metadata.get(hash)));
-    const total = aspects.reduce((a, b) => a + b, 0);
-    const space = w - gap * (row.length - 1);
-    const height = Math.min(maxHeight, space / total);
-    let left = (space - total * height) / 2;
-    row.forEach((hash, j) => {
-      const width = height * aspects[j];
-      tiles.push({ hash, x: left, y: top, width, height });
-      left += width + gap;
+  const aspects = hashes.map((hash) => ratio(metadata.get(hash)));
+  if (pair) {
+    const cols = w < 600 && h > w * 0.8 ? 1 : 2;
+    const slotWidth = Math.max(1, (w - gap * (cols - 1)) / cols);
+    const slotHeight = cols === 2 ? h : (h - gap) / 2;
+    const tiles = hashes.map((hash, i) => {
+      const height = Math.max(1, Math.min(slotHeight - caption, slotWidth / aspects[i]));
+      const width = height * aspects[i];
+      return {
+        hash,
+        width,
+        height,
+        x: (i % cols) * (slotWidth + gap) + (slotWidth - width) / 2,
+        y: Math.floor(i / cols) * (slotHeight + gap) + (slotHeight - height + caption) / 2,
+      };
     });
-    top += height + gap;
+    return { cols, tiles, height: h };
   }
-  const height = Math.max(0, top - gap);
-  const offset = Math.max(0, (h - height) / 2);
-  for (const tile of tiles) tile.y += offset;
+  // Equal-height rows, bounded by the densest full row. Do not enlarge a short last row.
+  const floor = detail ? 230 : w < 600 ? 106 : 156;
+  const rowsInView = Math.max(1, Math.floor((h + gap) / (floor + caption + gap)));
+  let cols = 1,
+    rowHeight = 1,
+    best = -1;
+  for (let c = 1; c <= Math.min(n, 10); c++) {
+    let widest = 0;
+    for (let i = 0; i < n; i += c) {
+      let sum = 0;
+      for (let j = i; j < Math.min(i + c, n); j++) sum += aspects[j];
+      widest = Math.max(widest, sum);
+    }
+    const rows = Math.ceil(n / c),
+      visible = Math.min(rows, rowsInView);
+    const available = (w - gap * (c - 1)) / widest;
+    if (c > 1 && available < Math.min(floor, h - caption)) break;
+    const size = Math.max(1, Math.min(available, (h + gap) / visible - gap - caption));
+    const triple = c === 3 && n === 3 && aspects.every((a) => a > 1) && w > h;
+    const score = Math.min(n, c * visible) * size ** 0.65 * (triple ? 1.3 : 1);
+    if (score > best) {
+      best = score;
+      cols = c;
+      rowHeight = size;
+    }
+  }
+  const stride = rowHeight + gap + caption;
+  const height = Math.ceil(n / cols) * stride - gap;
+  const tiles: Tile[] = [];
+  for (let i = 0; i < n; i += cols) {
+    const row = aspects.slice(i, i + cols);
+    const width = row.reduce((sum, aspect) => sum + rowHeight * aspect, 0) + (row.length - 1) * gap;
+    let x = Math.max(0, (w - width) / 2);
+    const y = Math.max(0, (h - height) / 2) + (i / cols) * stride;
+    row.forEach((aspect, j) => {
+      const width = rowHeight * aspect;
+      tiles.push({ hash: hashes[i + j], x, y, width, height: rowHeight });
+      x += width + gap;
+    });
+  }
   return { cols, tiles, height: Math.max(h, height) };
 }

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import type { ImageMetadata } from '../../types';
-import { clamp, crop, fit, position, subject, zoomAt } from './geometry';
+import { clamp, crop, fit, inspect, position, subject, zoomAt } from './geometry';
 import type { Lens, Point } from './geometry';
 
 interface Gesture extends Event {
@@ -36,6 +36,9 @@ export function useLens(
 ) {
   const [lens, setLens] = useState(fit);
   const [transition, setTransition] = useState(false);
+  const [aiming, setAiming] = useState(false);
+  const pointer = useRef<{ hash: string; point: Point }>();
+  const saved = useRef<Lens>();
   const live = useRef(lens);
   const drag = useRef<Drag>();
   const suppress = useRef(false);
@@ -43,7 +46,9 @@ export function useLens(
   settings.current = { hashes, metadata, disabled };
 
   function seed(list = settings.current.hashes) {
-    const anchors = new Map(list.map((hash) => [hash, subject(settings.current.metadata.get(hash))]));
+    const anchors = new Map(
+      list.map((hash) => [hash, subject(settings.current.metadata.get(hash))]),
+    );
     return { ...fit, anchors };
   }
 
@@ -53,21 +58,53 @@ export function useLens(
     setLens(next);
   }
 
-  function toggle(hash: string, local?: Point) {
-    if (live.current.scale > 1) return update(fit, true);
-    const seeded = seed();
-    const scale = settings.current.metadata.get(hash)?.detectionBboxes.length ? 3.8 : 1.7;
-    update(local ? position(seeded, hash, local, scale) : { ...seeded, scale }, true);
+  function aim(hash: string, local: Point) {
+    const current = live.current;
+    const point = crop(current, hash);
+    const target = {
+      x: point.x + (local.x - 0.5) / current.scale,
+      y: point.y + (local.y - 0.5) / current.scale,
+    };
+    if (current.independent?.hash === hash) {
+      setAiming(false);
+      return update(position(current, hash, target), true);
+    }
+    const lens = inspect(settings.current.hashes, settings.current.metadata, hash, target);
+    saved.current = lens;
+    setAiming(false);
+    update(lens, true);
+  }
+
+  function toggle(hash: string, usePointer = false) {
+    setAiming(false);
+    if (live.current.scale > 1) {
+      saved.current = { ...live.current, independent: undefined };
+      return update(fit, true);
+    }
+    if (usePointer && pointer.current) return aim(pointer.current.hash, pointer.current.point);
+    const lens = saved.current ?? inspect(settings.current.hashes, settings.current.metadata, hash);
+    if (lens.scale <= 1.005) return setAiming(true);
+    update(lens, true);
+  }
+
+  function reset() {
+    setAiming(false);
+    pointer.current = undefined;
+    saved.current = undefined;
+    update(fit);
   }
 
   function changeGroup(list: string[]) {
-    if (live.current.scale > 1) update({ ...seed(list), scale: live.current.scale });
+    const wasZoomed = live.current.scale > 1;
+    reset();
+    if (wasZoomed) update(inspect(list, settings.current.metadata, list[0]));
   }
 
   useEffect(() => {
     const outer = root.current!;
     const viewport = outer.querySelector<HTMLElement>('[data-viewport]')!;
     let gesture: { hash: string; start: number; at: Point } | undefined;
+    let pinch: { hash: string; start: number; distance: number; at: Point } | undefined;
     let last: HTMLElement | null = null;
     let ignoreWheelUntil = 0;
     const photo = (target: EventTarget | null) =>
@@ -104,7 +141,34 @@ export function useLens(
         );
       }
     }
+    // Mobile Chromium dispatches TouchEvents instead of trackpad wheel/gesture events.
+    function touch(e: TouchEvent) {
+      if (e.touches.length < 2 || settings.current.disabled || e.type === 'touchcancel') {
+        pinch = undefined;
+        return;
+      }
+      const [a, b] = [e.touches[0], e.touches[1]];
+      const distance = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+      if (!pinch) {
+        const node = photo(a.target);
+        if (!node || node !== photo(b.target) || distance < 2 || gesture) return;
+        pinch = {
+          hash: node.dataset.photo!,
+          start: live.current.scale,
+          distance,
+          at: relative(node, (a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2),
+        };
+        if (drag.current) delete drag.current.node.dataset.dragging;
+        drag.current = undefined;
+        suppress.current = true;
+        setAiming(false);
+      }
+      if (e.cancelable) e.preventDefault();
+      if (e.type === 'touchmove')
+        handleZoom(pinch.hash, pinch.at, (pinch.start * distance) / pinch.distance);
+    }
     function safari(event: Event) {
+      if (pinch) return;
       const e = event as Gesture;
       if (e.type === 'gesturestart') {
         const el = photo(e.target) ?? (last?.isConnected ? last : null);
@@ -120,7 +184,11 @@ export function useLens(
       if (e.type === 'gestureend') {
         gesture = undefined;
         ignoreWheelUntil = performance.now() + 90;
-      } else if (e.type === 'gesturechange' && Number.isFinite(e.scale) && !settings.current.disabled) {
+      } else if (
+        e.type === 'gesturechange' &&
+        Number.isFinite(e.scale) &&
+        !settings.current.disabled
+      ) {
         handleZoom(gesture.hash, gesture.at, gesture.start * e.scale);
       }
     }
@@ -135,7 +203,8 @@ export function useLens(
       const finder = node.hasAttribute('data-finder');
       const hash = (node.dataset.finder ?? node.dataset.photo)!;
       const handle = e.target instanceof Element && e.target.matches('i');
-      const start = finder && !handle ? relative(node, e.clientX, e.clientY) : crop(live.current, hash);
+      const start =
+        finder && !handle ? relative(node, e.clientX, e.clientY) : crop(live.current, hash);
       drag.current = {
         id: e.pointerId,
         node,
@@ -151,6 +220,13 @@ export function useLens(
     }
     function move(e: PointerEvent) {
       last = photo(e.target);
+      pointer.current =
+        last && e.pointerType !== 'touch'
+          ? {
+              hash: last.dataset.photo!,
+              point: relative(last, e.clientX, e.clientY),
+            }
+          : undefined;
       const state = drag.current;
       if (!state || e.pointerId !== state.id) return;
       const dx = e.clientX - state.pointer.x;
@@ -170,6 +246,7 @@ export function useLens(
     function finish(event: Event) {
       if (event.type === 'blur') {
         gesture = undefined;
+        pinch = undefined;
         last = null;
       }
       const state = drag.current;
@@ -192,10 +269,26 @@ export function useLens(
     const signal = controller.signal;
     const options = { signal, passive: false };
     viewport.addEventListener('wheel', wheel, options);
+    for (const name of ['touchstart', 'touchmove', 'touchend', 'touchcancel'] as const)
+      viewport.addEventListener(name, touch, options);
     for (const name of ['gesturestart', 'gesturechange', 'gestureend'])
       document.addEventListener(name, safari, options);
     outer.addEventListener('pointerdown', down, options);
     outer.addEventListener('pointermove', move, options);
+    outer.addEventListener(
+      'pointerleave',
+      () => {
+        pointer.current = undefined;
+      },
+      options,
+    );
+    viewport.addEventListener(
+      'scroll',
+      () => {
+        pointer.current = undefined;
+      },
+      options,
+    );
     outer.addEventListener('click', click, { capture: true, signal });
     for (const name of ['pointerup', 'pointercancel', 'lostpointercapture', 'blur'])
       window.addEventListener(name, finish, options);
@@ -207,7 +300,28 @@ export function useLens(
     transition,
     toggle,
     changeGroup,
-    reset: () => update(fit),
+    reset,
+    aiming,
+    setAiming,
+    aim,
+    aimFull: (hash: string, at: Point) => {
+      saved.current = inspect(settings.current.hashes, settings.current.metadata, hash, at);
+      setAiming(false);
+      update(saved.current, true);
+    },
+    forgetPointer: () => {
+      pointer.current = undefined;
+    },
+    unlink: (hash?: string) =>
+      update({
+        ...live.current,
+        independent: hash
+          ? {
+              hash,
+              point: live.current.anchors.get(hash) ?? { x: 0.5, y: 0.5 },
+            }
+          : undefined,
+      }),
     locate: (hash: string, target: Point) => update(position(live.current, hash, target), true),
     dragging: () => !!drag.current,
   };

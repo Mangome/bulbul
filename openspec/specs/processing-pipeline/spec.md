@@ -1,24 +1,22 @@
+## Purpose
+
+定义从扫描、生成预览、相似度分析到分组和后台合焦的处理顺序，区分可交互时刻、缓存命中与中途取消时的会话边界。
+
 ## Requirements
 
 ### Requirement: 端到端处理流水线
 
 `process_folder` 命令 SHALL 实现完整的 6 阶段流水线：Scanning（扫描所有支持的图片格式文件）→ Processing（获取图像数据 + Exif + 缩略图）→ Analyzing（计算 pHash + 相似度）→ Grouping（执行分组算法）→ Completed（完成）→ **FocusScoring（后台异步计算合焦评分）**。最终返回 `GroupResult`，FocusScoring 不阻塞返回。
 
-`process_folder` SHALL 新增 `force_refresh: Option<bool>` 参数。当 `force_refresh` 不为 `true` 时，SHALL 在流水线执行前检查缓存：
+#### Scenario: 逐文件验证缓存
 
-1. 扫描目录获取文件列表后，计算每个文件的 hash 和 fingerprint
-2. 尝试加载目录分组缓存 (`DirectoryGroupCache`)
-3. 若目录缓存存在，逐个加载 `ImageResultCache` 并验证 fingerprint
-4. 将文件分为 cached（缓存命中且指纹匹配）和 missing（缓存缺失或指纹不匹配）
-5. 全部命中：恢复 SessionState，直接返回 GroupResult，若 detection_cache 不完整则在后台启动 FocusScoring
-6. 部分命中：仅对 missing 图片执行阶段 2-3，与 cached 结果合并后重新分组
-7. 全部缺失或目录缓存不存在：走完整流水线
+- **WHEN** force_refresh 为默认值，扫描取得文件列表
+- **THEN** 用路径哈希和指纹校验 DirectoryGroupCache 与 ImageResultCache。全部命中时恢复会话，检测不完整则后台评分。部分命中时只处理缺失项并合并重分组。全部缺失时运行完整流水线
 
-流水线各阶段完成后 SHALL 写入缓存：
-- 阶段 2 每个 ProcessResult 完成后 → `save_image_result()`
-- 阶段 3 pHash 计算完成后 → 更新对应 image_result 的 phash 字段并保存
-- 阶段 5 完成后 → `save_group_cache()`
-- 阶段 6 每张图片 FocusScoring 完成后 → 更新 image_result 的 metadata 并保存
+#### Scenario: 写入处理缓存
+
+- **WHEN** 预览、相似度、分组和合焦阶段分别完成
+- **THEN** 按阶段保存单图结果、更新 pHash、保存目录分组和更新合焦元数据，未提交的目录不会替换当前会话
 
 #### Scenario: 完整流水线执行（多格式）
 
@@ -119,7 +117,7 @@ FocusScoring 后台任务 SHALL 定期检查 `cancel_flag`，取消后停止启�
 
 #### Scenario: FocusScoring 阶段取消
 
-- **WHEN** 流水线返回后用户点击"取消"，或新流程启动时还有 FocusScoring 任务在运行
+- **WHEN** 新目录成功提交时旧目录还有 FocusScoring 任务在运行
 - **THEN** 停止启动新的检测任务，等待已启动的完成，部分结果已更新到缓存
 
 #### Scenario: 取消后再次启动
@@ -180,7 +178,7 @@ Analyzing 阶段 SHALL 使用 `tokio::task::spawn_blocking` + Semaphore（8 路�
 
 ### Requirement: SessionState 更新
 
-流水线完成后 SHALL 将 `GroupResult` 存入 `SessionState.group_result`，同时更新双向映射和元数据缓存。
+流水线成功完成且有非空分组后 SHALL 将 `GroupResult` 存入 `SessionState.group_result`，同时更新双向映射和元数据缓存。
 
 #### Scenario: 分组结果持久化
 
@@ -189,12 +187,12 @@ Analyzing 阶段 SHALL 使用 `tokio::task::spawn_blocking` + Semaphore（8 路�
 
 ### Requirement: 取消支持
 
-流水线 SHALL 在 Processing 和 Analyzing 阶段的每次迭代中检查 `cancel_flag`。取消后停止后续处理，将已完成的结果更新到 `SessionState`，状态变为 Cancelled。已写入磁盘的缓存文件 SHALL 保留（部分结果仍有价值）。
+流水线 SHALL 在 Processing 和 Analyzing 阶段的每次迭代中检查 `cancel_flag`。取消后停止后续处理，仅将已完成的结果写入临时会话，原会话保持不变。已写入磁盘的缓存文件 SHALL 保留（部分结果仍有价值）。
 
 #### Scenario: 处理阶段取消
 
 - **WHEN** 在 Processing 阶段触发取消
-- **THEN** 停止启动新的 RAW 文件处理任务，等待已启动的任务完成，返回已处理的部分结果
+- **THEN** 停止启动新的 RAW 文件处理任务，等待已启动的任务完成，返回空分组和已处理数量
 
 #### Scenario: 分析阶段取消
 
@@ -211,3 +209,7 @@ Analyzing 阶段 SHALL 使用 `tokio::task::spawn_blocking` + Semaphore（8 路�
 #### Scenario: 大小写不敏感
 - **WHEN** 目录中包含 `.NEF` 和 `.JPG` 文件
 - **THEN** SHALL 均被识别并返回
+
+#### Scenario: 部分预览无法解码
+- **WHEN** 目录同时存在可用和损坏的图像
+- **THEN** 可用照片参与分组，failedPreviews 记录失败文件，前端可查看失败明细

@@ -1,12 +1,13 @@
 import { AnimatePresence, motion } from 'motion/react';
 import { useToastStore } from '../../stores/useToastStore';
-import { DURATION, EASE } from '../../utils/motionTokens';
+import { DURATION, EASE, prefersReducedMotion } from '../../utils/motionTokens';
 import { Toast } from './Toast';
 
 const containerStyle: React.CSSProperties = {
   position: 'fixed',
-  top: 16,
+  bottom: 82,
   right: 16,
+  maxWidth: 'calc(100vw - 32px)',
   zIndex: 9999,
   display: 'flex',
   flexDirection: 'column',
@@ -15,6 +16,7 @@ const containerStyle: React.CSSProperties = {
 };
 
 export function ToastContainer() {
+  const reduced = prefersReducedMotion();
   const toasts = useToastStore((s) => s.toasts);
 
   return (
@@ -23,10 +25,13 @@ export function ToastContainer() {
         {toasts.map((toast) => (
           <motion.div
             key={toast.id}
-            initial={{ opacity: 0, y: -4 }}
+            initial={reduced ? false : { opacity: 0, y: -4 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, transition: { duration: DURATION.fast, ease: EASE.standard } }}
-            transition={{ duration: DURATION.normal, ease: EASE.outQuint }}
+            exit={{
+              opacity: 0,
+              transition: { duration: reduced ? 0 : DURATION.fast, ease: EASE.standard },
+            }}
+            transition={{ duration: reduced ? 0 : DURATION.normal, ease: EASE.outQuint }}
           >
             <Toast toast={toast} />
           </motion.div>

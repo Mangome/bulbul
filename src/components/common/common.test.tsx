@@ -21,7 +21,11 @@ describe('Button', () => {
 
   it('disabled 时不触发 onClick', () => {
     const onClick = vi.fn();
-    render(<Button disabled onClick={onClick}>禁用</Button>);
+    render(
+      <Button disabled onClick={onClick}>
+        禁用
+      </Button>,
+    );
     fireEvent.click(screen.getByText('禁用'));
     expect(onClick).not.toHaveBeenCalled();
   });
@@ -67,36 +71,38 @@ describe('Button', () => {
 
 describe('Slider', () => {
   it('渲染滑块', () => {
-    const { container } = render(
-      <Slider min={0} max={100} value={50} onChange={() => {}} />,
-    );
+    const { container } = render(<Slider min={0} max={100} value={50} onChange={() => {}} />);
     expect(container.firstChild).toBeDefined();
   });
 
   it('pointerdown 触发 onChange', () => {
     const onChange = vi.fn();
-    const { container } = render(
-      <Slider min={0} max={100} value={50} onChange={onChange} />,
-    );
+    const { container } = render(<Slider min={0} max={100} value={50} onChange={onChange} />);
 
     const track = container.firstChild as HTMLElement;
     fireEvent.pointerDown(track, { clientX: 50 });
     expect(onChange).toHaveBeenCalledOnce();
   });
 
-  it('value=min 时填充宽度为 0%', () => {
-    const { container } = render(
-      <Slider min={0} max={100} value={0} onChange={() => {}} />,
+  it('方向键按步长调节，Home 和 End 到达边界', () => {
+    const onChange = vi.fn();
+    const { getByRole } = render(
+      <Slider min={1} max={120} value={30} step={2} onChange={onChange} />,
     );
+    const slider = getByRole('slider');
+    for (const key of ['ArrowLeft', 'ArrowUp', 'Home', 'End']) fireEvent.keyDown(slider, { key });
+    expect(onChange.mock.calls).toEqual([[28], [32], [1], [120]]);
+  });
+
+  it('value=min 时填充宽度为 0%', () => {
+    const { container } = render(<Slider min={0} max={100} value={0} onChange={() => {}} />);
     // 填充轨道是第 2 个子元素
     const fill = container.firstChild!.childNodes[1] as HTMLElement;
     expect(fill.style.width).toBe('0%');
   });
 
   it('value=max 时填充宽度为 100%', () => {
-    const { container } = render(
-      <Slider min={0} max={100} value={100} onChange={() => {}} />,
-    );
+    const { container } = render(<Slider min={0} max={100} value={100} onChange={() => {}} />);
     const fill = container.firstChild!.childNodes[1] as HTMLElement;
     expect(fill.style.width).toBe('100%');
   });

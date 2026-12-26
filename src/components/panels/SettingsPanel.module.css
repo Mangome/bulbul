@@ -23,7 +23,7 @@
 
 .panel {
   position: relative;
-  width: 320px;
+  width: min(362px, 100vw);
   height: 100%;
   background: var(--color-bg-secondary);
   border-left: 1px solid var(--panel-border);
@@ -228,7 +228,7 @@
 }
 
 .sliderHint {
-  font-size: var(--font-size-micro);
+  font-size: var(--font-size-meta);
   color: var(--color-text-muted);
   white-space: nowrap;
   user-select: none;
@@ -261,7 +261,7 @@
 }
 
 .cachePath {
-  font-size: var(--font-size-caption);
+  font-size: var(--font-size-meta);
   color: var(--color-text-muted);
   word-break: break-all;
   line-height: 1.4;
@@ -411,7 +411,7 @@
 
 .updateProgress {
   margin: 4px var(--spacing-base) 8px;
-  font-size: var(--font-size-caption);
+  font-size: var(--font-size-meta);
   color: var(--color-text-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -425,7 +425,7 @@
 
 .updateNotesTitle {
   margin-bottom: 4px;
-  font-size: var(--font-size-caption);
+  font-size: var(--font-size-meta);
   font-weight: var(--font-weight-semibold);
   color: var(--color-text-muted);
   text-transform: uppercase;
@@ -458,7 +458,7 @@
 }
 
 .footerVersion {
-  font-size: var(--font-size-caption);
+  font-size: var(--font-size-meta);
   color: var(--color-text-muted);
   font-variant-numeric: tabular-nums;
 }

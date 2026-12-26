@@ -1,0 +1,186 @@
+{
+  "session_id": "20261226-workspace",
+  "scope": "Bulbul 全流程界面改版、会话安全、功能及端到端回归",
+  "status": "done",
+  "created_at": "2026-12-26T13:56:00+08:00",
+  "environment": "Windows · Node 24.15.0 · Rust 1.94.0 · Edge / Tauri WebView2",
+  "testcases": {
+    "TC-001": {
+      "status": "通过",
+      "actualResult": "27 个套件、266 个测试全部通过。旧版 InfiniteCanvas 测试存在 React act 提示。",
+      "attempts": [
+        {
+          "status": "通过",
+          "actualResult": "Vitest 前端全量套件通过"
+        },
+        {
+          "status": "失败",
+          "actualResult": "退出码 1，未通过",
+          "errorDescription": "新增的滑块指针判断使 jsdom 的 pointerdown 未触发回调。初次扩展运行还扫描了基线副本，后续运行将其隔离。"
+        },
+        {
+          "status": "通过",
+          "actualResult": "Vitest 前端用例通过"
+        },
+        {
+          "status": "通过",
+          "actualResult": "Vitest 前端用例通过"
+        }
+      ],
+      "evidence": [
+        "evidence/results.json"
+      ]
+    },
+    "TC-002": {
+      "status": "通过",
+      "actualResult": "TypeScript 检查及 Vite 生产构建通过，产出 dist/index.html 和资源分块。",
+      "attempts": [
+        {
+          "status": "失败",
+          "actualResult": "退出码 2，未通过",
+          "errorDescription": "测试使用 Array.at，超出项目 TypeScript 编译目标。"
+        },
+        {
+          "status": "通过",
+          "actualResult": "类型检查与 Vite 生产构建完成"
+        },
+        {
+          "status": "通过",
+          "actualResult": "TypeScript 检查及 Vite 生产包生成成功"
+        },
+        {
+          "status": "通过",
+          "actualResult": "TypeScript 检查及 Vite 生产包生成成功"
+        }
+      ],
+      "evidence": [
+        "evidence/results.json"
+      ]
+    },
+    "TC-003": {
+      "status": "通过",
+      "actualResult": "cargo check 通过。",
+      "attempts": [
+        {
+          "status": "通过",
+          "actualResult": "Rust 命令和后端检查通过"
+        }
+      ],
+      "evidence": [
+        "evidence/results.json"
+      ]
+    },
+    "TC-004": {
+      "status": "通过",
+      "actualResult": "268 项 Rust 测试通过，零跳过。公开 NEF 完成模型推理，样片返回 0 只鸟。测试模块仍有未使用代码警告。",
+      "attempts": [
+        {
+          "status": "通过",
+          "actualResult": "含实拍 NEF 的所有 Rust 测试通过"
+        }
+      ],
+      "evidence": [
+        "evidence/results.json"
+      ]
+    },
+    "TC-005": {
+      "status": "通过",
+      "actualResult": "Windows Tauri 调试版构建通过。",
+      "attempts": [
+        {
+          "status": "通过",
+          "actualResult": "Windows 调试可执行文件已生成"
+        }
+      ],
+      "evidence": [
+        "evidence/results.json"
+      ]
+    },
+    "TC-006": {
+      "status": "通过",
+      "actualResult": "Edge 脚本通过。12 帧整组、1000 帧虚拟滚动、焦点、点选、撤销、跳组、高清重试、慢导出锁定和切换目录回退均正常。",
+      "attempts": [
+        {
+          "status": "失败",
+          "actualResult": "退出码 1，未通过",
+          "errorDescription": "整组画布比可见高度多出 4 像素。"
+        },
+        {
+          "status": "失败",
+          "actualResult": "退出码 1，未通过",
+          "errorDescription": "撤销按钮与已取消状态共用文字节点，状态无法单独定位。"
+        },
+        {
+          "status": "通过",
+          "actualResult": "Edge 选片、对比、重试与回退全流程通过"
+        },
+        {
+          "status": "通过",
+          "actualResult": "Edge 选片、对比、导出锁定、关闭保护、重试与目录回退通过"
+        },
+        {
+          "status": "通过",
+          "actualResult": "Edge 选片、对比、导出锁定、关闭保护、重试与目录回退通过"
+        }
+      ],
+      "evidence": [
+        "evidence/results.json"
+      ]
+    },
+    "TC-007": {
+      "status": "通过",
+      "actualResult": "Windows WebView2 桌面版 14 张照片首开与缓存重开通过。NEF 预览 4928×3264，评分事件与查询一致。离线、空目录、损坏和处理中取消均保留原会话。两张真实文件导出和一项故意缺失的失败明细符合预期，原件与副本逐字节一致，同名旧文件未覆盖。",
+      "attempts": [
+        {
+          "status": "通过",
+          "actualResult": "Windows WebView2 首开与重开、回退目录、原片与副本字节一致，同名保护通过"
+        },
+        {
+          "status": "通过",
+          "actualResult": "WebView2 预览、评分回读、取消回退、导出及同名保护、缓存重开通过"
+        },
+        {
+          "status": "通过",
+          "actualResult": "WebView2 预览、评分回读、取消回退、导出及同名保护、缓存重开通过"
+        }
+      ],
+      "evidence": [
+        "evidence/results.json"
+      ]
+    },
+    "TC-008": {
+      "status": "通过",
+      "actualResult": "亮暗主题、520×460 至 1920×1080、等效 125% 和 150% 缩放、412×852 移动模拟、双指输入、EXIF 1–8 和纯键盘通过。1280×800 首屏 6 → 12 帧，滚动余量 456 → 0 像素。24 次入选反馈按两帧采样 P95 为 17 毫秒。",
+      "attempts": [
+        {
+          "status": "通过",
+          "actualResult": "亮暗与各尺寸工作区和私有预览验收通过"
+        },
+        {
+          "status": "通过",
+          "actualResult": "EXIF 1–8、缩放、亮暗、连翻和私有预览触控验收通过"
+        },
+        {
+          "status": "通过",
+          "actualResult": "EXIF 1–8、缩放、亮暗、连翻和私有预览触控验收通过"
+        }
+      ],
+      "evidence": [
+        "evidence/results.json"
+      ]
+    },
+    "TC-009": {
+      "status": "通过",
+      "actualResult": "本轮 10 份规范严格校验通过，全部 68 份规范中 21 份通过。历史失败从 53 降至 47，无新增失败。全仓严格命令仍返回非零。",
+      "evidence": [
+        "evidence/results.json"
+      ]
+    }
+  },
+  "confirmed_by": "用户目标预授权，完成所有阶段的变更实施，并完成全量的端到端测试",
+  "execution": {
+    "schedule": "串行执行",
+    "tools": "Vitest、Vite、Cargo、Playwright Edge、Tauri WebView2、OpenSpec。移动端使用 Edge 触控模拟。"
+  },
+  "finished_at": "2026-12-26T14:36:51+08:00"
+}

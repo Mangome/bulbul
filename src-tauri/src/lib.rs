@@ -92,6 +92,7 @@ pub fn run() {
             commands::image_commands::reveal_original,
             commands::export_commands::select_export_dir,
             commands::export_commands::export_images,
+            commands::export_commands::open_export_folder,
             commands::cache_commands::get_cache_size,
             commands::cache_commands::clear_cache,
         ])

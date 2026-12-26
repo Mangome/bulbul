@@ -159,6 +159,7 @@ mod tests {
                 total_images: 2,
                 total_groups: 1,
                 processed_files: 2,
+                failed_previews: Vec::new(),
                 performance: PerformanceMetrics {
                     total_time_ms: 1000.0,
                     scan_time_ms: 100.0,

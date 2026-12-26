@@ -50,6 +50,34 @@ fn compute_file_fingerprint(path: &Path) -> Option<FileFingerprint> {
     Some(FileFingerprint { modified, size })
 }
 
+// 在私有会话中生成分组。只有成功且非空的分组能取代当前目录和导出映射。
+fn begin_scan(live: &Mutex<SessionState>, folder: &str) -> Result<Mutex<SessionState>, String> {
+    let mut current = live.lock().map_err(|e| e.to_string())?;
+    if current.pending_scan.upgrade().is_some() {
+        return Err("已有目录正在处理".into());
+    }
+    let mut next = SessionState::with_cache_dir(current.cache_dir.clone());
+    next.current_folder = Some(PathBuf::from(folder));
+    next.processing_state = ProcessingState::Scanning;
+    current.pending_scan = Arc::downgrade(&next.cancel_flag);
+    Ok(Mutex::new(next))
+}
+
+fn commit_scan(live: &Mutex<SessionState>, staged: Mutex<SessionState>) -> Result<(), String> {
+    let next = staged.into_inner().map_err(|e| e.to_string())?;
+    let mut current = live.lock().map_err(|e| e.to_string())?;
+    if next.cancel_flag.load(Ordering::Acquire)
+        || !current.pending_scan.ptr_eq(&Arc::downgrade(&next.cancel_flag))
+    {
+        return Err("已取消处理".into());
+    }
+    current.cancel_flag.store(true, Ordering::Release);
+    let old = std::mem::replace(&mut *current, next);
+    drop(current);
+    drop(old);
+    Ok(())
+}
+
 /// 处理文件夹：完整 5 阶段流水线
 ///
 /// Scanning → Processing → Analyzing → Grouping → Completed
@@ -70,13 +98,9 @@ pub async fn process_folder(
 ) -> Result<GroupResult, String> {
     let pipeline_start = Instant::now();
 
-    // 重置状态
-    {
-        let mut s = state.lock().map_err(|e| e.to_string())?;
-        s.reset();
-        s.current_folder = Some(PathBuf::from(&folder_path));
-        s.processing_state = ProcessingState::Scanning;
-    }
+    let live = Arc::clone(&state);
+    let state = begin_scan(&live, &folder_path)?;
+    let generation = Arc::clone(&state.lock().map_err(|e| e.to_string())?.cancel_flag);
 
     // ═══════════════════════════════════════════════════════
     // 阶段 1: Scanning — 扫描图片文件
@@ -98,6 +122,7 @@ pub async fn process_folder(
             total_images: 0,
             total_groups: 0,
             processed_files: 0,
+            failed_previews: Vec::new(),
             performance: PerformanceMetrics {
                 total_time_ms: pipeline_start.elapsed().as_secs_f64() * 1000.0,
                 scan_time_ms,
@@ -241,6 +266,10 @@ pub async fn process_folder(
                 }
 
                 let group_result = group_cache.group_result.clone();
+                if group_result.groups.is_empty() {
+                    return Ok(group_result);
+                }
+                commit_scan(&live, state)?;
                 emit_progress(
                     &app,
                     ProcessingState::Completed,
@@ -280,7 +309,7 @@ pub async fn process_folder(
 
                     let app_clone = app.clone();
                     let group_result_clone = group_result.clone();
-                    let state_arc = Arc::clone(&state);
+                    let state_arc = Arc::clone(&live);
                     let focus_start = Instant::now();
 
                     tokio::spawn(async move {
@@ -291,6 +320,7 @@ pub async fn process_folder(
                             &focus_start,
                             &group_result_clone,
                             state_arc,
+                            generation,
                             bbox,
                         )
                         .await
@@ -737,6 +767,7 @@ pub async fn process_folder(
         total_images: image_infos.len(),
         total_groups: groups.len(),
         processed_files: processed,
+        failed_previews: failed_files,
         groups,
         performance: PerformanceMetrics {
             total_time_ms,
@@ -756,6 +787,10 @@ pub async fn process_folder(
         s.process_results = Some(results.clone());
     }
 
+    if group_result.groups.is_empty() {
+        return Ok(group_result);
+    }
+    commit_scan(&live, state)?;
     // 保存目录分组缓存（阶段 5）
     {
         let file_hashes: Vec<String> = results.iter().map(|r| r.hash.clone()).collect();
@@ -817,7 +852,7 @@ pub async fn process_folder(
         let group_result_clone = group_result.clone();
         let pipeline_start = Instant::now(); // 重置计时器用于 FocusScoring 阶段
 
-        let state_arc = Arc::clone(&state);
+        let state_arc = Arc::clone(&live);
 
         tokio::spawn(async move {
             if let Err(e) = compute_focus_scores_background(
@@ -827,6 +862,7 @@ pub async fn process_folder(
                 &pipeline_start,
                 &group_result_clone,
                 state_arc,
+                generation,
                 bbox,
             )
             .await
@@ -849,11 +885,12 @@ pub async fn regroup(
     similarity_threshold: f64,
     time_gap_seconds: u64,
 ) -> Result<GroupResult, String> {
-    let image_infos = {
+    let (image_infos, generation) = {
         let s = state.lock().map_err(|e| e.to_string())?;
-        s.image_infos
+        let infos = s.image_infos
             .clone()
-            .ok_or_else(|| "没有可用的图片数据，请先处理文件夹".to_string())?
+            .ok_or_else(|| "没有可用的图片数据，请先处理文件夹".to_string())?;
+        (infos, Arc::clone(&s.cancel_flag))
     };
 
     let groups = grouping::group_images_with_phash(
@@ -866,6 +903,7 @@ pub async fn regroup(
         total_images: image_infos.len(),
         total_groups: groups.len(),
         processed_files: image_infos.len(),
+        failed_previews: Vec::new(),
         groups,
         performance: PerformanceMetrics {
             total_time_ms: 0.0,
@@ -878,6 +916,9 @@ pub async fn regroup(
 
     {
         let mut s = state.lock().map_err(|e| e.to_string())?;
+        if !Arc::ptr_eq(&generation, &s.cancel_flag) {
+            return Err("目录已切换".into());
+        }
         s.group_result = Some(group_result.clone());
 
         // 更新目录分组缓存
@@ -920,7 +961,7 @@ pub async fn reclassify(
     max_lng: f64,
 ) -> Result<(), String> {
     // 读取 detection_cache 和相关数据
-    let (detection_cache, group_result, cache_dir) = {
+    let (detection_cache, group_result, cache_dir, generation) = {
         let s = state.lock().map_err(|e| e.to_string())?;
         if s.detection_cache.is_empty() {
             return Err("尚未完成鸟类检测，无法重新分类".to_string());
@@ -929,6 +970,7 @@ pub async fn reclassify(
             s.detection_cache.clone(),
             s.group_result.clone(),
             s.cache_dir.clone(),
+            Arc::clone(&s.cancel_flag),
         )
     };
 
@@ -967,6 +1009,9 @@ pub async fn reclassify(
     let mut updated_cache = detection_cache.clone();
 
     for (hash, entry) in detection_cache.iter() {
+        if generation.load(Ordering::Acquire) {
+            return Err("目录已切换".into());
+        }
         if entry.bboxes.is_empty() {
             completed += 1;
             continue;
@@ -1058,29 +1103,27 @@ pub async fn reclassify(
             continue;
         }
 
-        // 回写投票结果到 updated_cache 并 emit
+        // 先完成投票，统一发布最终分类，包括没有参与投票的单张组。
         for (i, &hash) in group_member_hashes.iter().enumerate() {
             if i < vote_inputs.len() {
                 updated_cache.get_mut(hash).unwrap().bboxes = vote_inputs[i].1.clone();
             }
 
-            let entry = &updated_cache[hash];
-            let _ = app.emit(
-                "focus-score-update",
-                serde_json::json!({
-                    "hash": hash,
-                    "score": entry.score,
-                    "method": entry.method,
-                    "detectionBboxes": entry.bboxes,
-                }),
-            );
         }
     }
 
     // 写回 detection_cache，更新图片结果缓存和目录分组缓存
     {
         let mut s = state.lock().map_err(|e| e.to_string())?;
-        s.detection_cache = updated_cache.clone();
+        if !Arc::ptr_eq(&generation, &s.cancel_flag) {
+            return Err("目录已切换".into());
+        }
+        for (hash, entry) in &updated_cache {
+            if let Some(meta) = s.metadata_cache.get_mut(hash) {
+                meta.detection_bboxes.clone_from(&entry.bboxes);
+            }
+            s.detection_cache.insert(hash.clone(), entry.clone());
+        }
 
         // 更新图片结果缓存（Task 4.2）
         for (hash, entry) in &updated_cache {
@@ -1132,6 +1175,17 @@ pub async fn reclassify(
     }
 
     // 发送完成事件
+    for (hash, entry) in &updated_cache {
+        if generation.load(Ordering::Acquire) {
+            return Err("目录已切换".into());
+        }
+        let _ = app.emit("focus-score-update", serde_json::json!({
+            "hash": hash,
+            "score": entry.score,
+            "method": entry.method,
+            "detectionBboxes": entry.bboxes,
+        }));
+    }
     let final_progress = ProcessingProgress {
         state: ProcessingState::FocusScoring,
         current: total,
@@ -1152,11 +1206,9 @@ pub async fn reclassify(
 pub async fn cancel_processing(
     state: tauri::State<'_, Arc<Mutex<SessionState>>>,
 ) -> Result<(), String> {
-    let mut s = state.lock().map_err(|e| e.to_string())?;
-    s.cancel_flag.store(true, Ordering::Relaxed);
-    let current_state = s.processing_state.clone();
-    if current_state == ProcessingState::Processing || current_state == ProcessingState::Analyzing {
-        s.processing_state = ProcessingState::Cancelling;
+    let s = state.lock().map_err(|e| e.to_string())?;
+    if let Some(flag) = s.pending_scan.upgrade() {
+        flag.store(true, Ordering::Release);
     }
     Ok(())
 }
@@ -1166,7 +1218,7 @@ pub async fn cancel_processing(
 /// 处理取消后的清理和返回
 fn handle_cancelled(
     app: &tauri::AppHandle,
-    state: &tauri::State<'_, Arc<Mutex<SessionState>>>,
+    state: &Mutex<SessionState>,
     results: &[ProcessResult],
     total: usize,
     pipeline_start: &Instant,
@@ -1182,6 +1234,7 @@ fn handle_cancelled(
         total_images: 0,
         total_groups: 0,
         processed_files: results.len(),
+        failed_previews: Vec::new(),
         performance: PerformanceMetrics {
             total_time_ms: pipeline_start.elapsed().as_secs_f64() * 1000.0,
             scan_time_ms,
@@ -1319,6 +1372,7 @@ async fn compute_focus_scores_background(
     focus_scoring_start: &Instant,
     group_result: &GroupResult,
     state: Arc<Mutex<SessionState>>,
+    generation: Arc<std::sync::atomic::AtomicBool>,
     bbox: Option<(f64, f64, f64, f64)>,
 ) -> Result<(), String> {
     if results.is_empty() {
@@ -1395,8 +1449,12 @@ async fn compute_focus_scores_background(
         let species_db_for_task = species_db_path.clone();
         let geo_grid_for_task = geo_grid_path.clone();
 
+        let token = Arc::clone(&generation);
         join_set.spawn(async move {
             let _permit = sem.acquire().await.ok();
+            if token.load(Ordering::Acquire) {
+                return (idx, hash, Err("已换目录".to_string()), filename);
+            }
 
             // CPU 密集型操作在 blocking 线程中执行
             let hash_clone = hash.clone();
@@ -1464,23 +1522,23 @@ async fn compute_focus_scores_background(
     let mut completed = 0usize;
 
     while let Some(join_result) = join_set.join_next().await {
+        if generation.load(Ordering::Acquire) {
+            return Ok(());
+        }
         match join_result {
             Ok((_idx, hash, Ok((score, method, bboxes)), filename)) => {
                 completed += 1;
 
-                // 立即 emit 初步结果，前端先显示单帧分类结果
-                let _ = app.emit(
-                    "focus-score-update",
-                    serde_json::json!({
-                        "hash": &hash,
-                        "score": score,
-                        "method": method,
-                        "detectionBboxes": &bboxes,
-                    }),
-                );
-
                 // 写入 detection_cache
                 if let Ok(mut s) = state.lock() {
+                    if !Arc::ptr_eq(&generation, &s.cancel_flag) {
+                        return Ok(());
+                    }
+                    if let Some(meta) = s.metadata_cache.get_mut(&hash) {
+                        meta.focus_score = score;
+                        meta.focus_score_method = Some(method.clone());
+                        meta.detection_bboxes.clone_from(&bboxes);
+                    }
                     s.detection_cache.insert(
                         hash.clone(),
                         DetectionCacheEntry {
@@ -1514,6 +1572,20 @@ async fn compute_focus_scores_background(
                     }
                 }
 
+                if generation.load(Ordering::Acquire) {
+                    return Ok(());
+                }
+                // 立即 emit 初步结果，前端先显示单帧分类结果
+                let _ = app.emit(
+                    "focus-score-update",
+                    serde_json::json!({
+                        "hash": &hash,
+                        "score": score,
+                        "method": method,
+                        "detectionBboxes": &bboxes,
+                    }),
+                );
+
                 frame_results.push(FrameDetectionResult {
                     hash,
                     score,
@@ -1536,6 +1608,14 @@ async fn compute_focus_scores_background(
 
                 // 写入 detection_cache（空结果）
                 if let Ok(mut s) = state.lock() {
+                    if !Arc::ptr_eq(&generation, &s.cancel_flag) {
+                        return Ok(());
+                    }
+                    if let Some(meta) = s.metadata_cache.get_mut(&hash) {
+                        meta.focus_score = None;
+                        meta.focus_score_method = Some(FocusScoringMethod::Undetected);
+                        meta.detection_bboxes.clear();
+                    }
                     s.detection_cache.insert(
                         hash.clone(),
                         DetectionCacheEntry {
@@ -1682,7 +1762,22 @@ async fn compute_focus_scores_background(
             if i < vote_inputs.len() {
                 frame_results[idx].bboxes = vote_inputs[i].1.clone();
             }
+            if generation.load(Ordering::Acquire) {
+                return Ok(());
+            }
             let frame = &frame_results[idx];
+            // 更新 detection_cache 中的 bboxes（融合结果）
+            if let Ok(mut s) = state.lock() {
+                if !Arc::ptr_eq(&generation, &s.cancel_flag) {
+                    return Ok(());
+                }
+                if let Some(meta) = s.metadata_cache.get_mut(&frame.hash) {
+                    meta.detection_bboxes.clone_from(&frame.bboxes);
+                }
+                if let Some(entry) = s.detection_cache.get_mut(&frame.hash) {
+                    entry.bboxes = frame.bboxes.clone();
+                }
+            }
             let _ = app.emit(
                 "focus-score-update",
                 serde_json::json!({
@@ -1692,13 +1787,6 @@ async fn compute_focus_scores_background(
                     "detectionBboxes": frame.bboxes,
                 }),
             );
-
-            // 更新 detection_cache 中的 bboxes（融合结果）
-            if let Ok(mut s) = state.lock() {
-                if let Some(entry) = s.detection_cache.get_mut(&frame.hash) {
-                    entry.bboxes = frame.bboxes.clone();
-                }
-            }
         }
     }
 
@@ -1721,6 +1809,25 @@ async fn compute_focus_scores_background(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scan_is_atomic_and_invalidates_previous_workers_only_on_commit() {
+        let mut original = SessionState::new();
+        original.hash_path_map.insert("picked".into(), "old.nef".into());
+        let old_worker = Arc::clone(&original.cancel_flag);
+        let live = Mutex::new(original);
+        drop(begin_scan(&live, "empty").unwrap());
+        let cancelled = begin_scan(&live, "cancelled").unwrap();
+        assert!(begin_scan(&live, "concurrent").is_err());
+        live.lock().unwrap().pending_scan.upgrade().unwrap().store(true, Ordering::Release);
+        assert!(commit_scan(&live, cancelled).is_err());
+        assert!(!old_worker.load(Ordering::Acquire));
+        assert!(live.lock().unwrap().hash_path_map.contains_key("picked"));
+        commit_scan(&live, begin_scan(&live, "new").unwrap()).unwrap();
+        assert!(old_worker.load(Ordering::Acquire));
+        assert!(live.lock().unwrap().hash_path_map.is_empty());
+        assert!(live.lock().unwrap().pending_scan.upgrade().is_none());
+    }
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
 

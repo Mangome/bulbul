@@ -20,3 +20,11 @@ export const EASE: Record<'standard' | 'outQuint' | 'swift', [number, number, nu
   outQuint: [0.22, 1, 0.36, 1],
   swift: [0.25, 1, 0.5, 1],
 };
+
+/** Check on each opening as the preference can change while a window is running. */
+export function prefersReducedMotion() {
+  return (
+    typeof window !== 'undefined' &&
+    !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  );
+}

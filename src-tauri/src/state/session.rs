@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
+#[cfg(test)]
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use crate::core::grouping::ImageInfoWithPhash;
@@ -21,6 +23,9 @@ pub struct SessionState {
     pub group_result: Option<GroupResult>,
     pub processing_state: ProcessingState,
     pub cancel_flag: Arc<AtomicBool>,
+    // 活跃目录保留可读。新目录只持有此弱引用，提前退出时自动释放。
+    pub pending_scan: std::sync::Weak<AtomicBool>,
+    pub last_export: Option<PathBuf>,
     pub cache_dir: PathBuf,
     /// 照片 hash → 检测结果缓存，供 reclassify 复用
     pub detection_cache: DetectionCache,
@@ -41,6 +46,8 @@ impl SessionState {
             group_result: None,
             processing_state: ProcessingState::Idle,
             cancel_flag: Arc::new(AtomicBool::new(false)),
+            pending_scan: Default::default(),
+            last_export: None,
             cache_dir: PathBuf::new(),
             detection_cache: HashMap::new(),
             process_results: None,
@@ -59,6 +66,7 @@ impl SessionState {
     ///
     /// 清空所有映射和缓存数据，重置 processing_state 为 Idle，
     /// 重置 cancel_flag 为 false。保留 cache_dir。
+    #[cfg(test)]
     pub fn reset(&mut self) {
         self.current_folder = None;
         self.filename_hash_map.clear();
@@ -69,7 +77,10 @@ impl SessionState {
         self.image_infos = None;
         self.group_result = None;
         self.processing_state = ProcessingState::Idle;
-        self.cancel_flag.store(false, Ordering::Relaxed);
+        self.cancel_flag.store(true, Ordering::Release);
+        self.cancel_flag = Arc::new(AtomicBool::new(false));
+        self.pending_scan = Default::default();
+        self.last_export = None;
         self.detection_cache.clear();
         self.process_results = None;
     }

@@ -1,3 +1,4 @@
+import { MotionConfig } from 'motion/react';
 import { useEffect, useState } from 'react';
 import { ErrorBoundary } from './components/feedback/ErrorBoundary';
 import { ToastContainer } from './components/feedback/ToastContainer';
@@ -19,8 +20,10 @@ function AppContent() {
 function App() {
   return (
     <ErrorBoundary>
-      <AppContent />
-      <ToastContainer />
+      <MotionConfig reducedMotion="user">
+        <AppContent />
+        <ToastContainer />
+      </MotionConfig>
     </ErrorBoundary>
   );
 }

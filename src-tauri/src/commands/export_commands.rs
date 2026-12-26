@@ -137,6 +137,7 @@ pub async fn export_images(
         );
     }
 
+    state.lock().map_err(|e| e.to_string())?.last_export = Some(target);
     Ok(ExportResult {
         exported_count,
         total_count: total,
@@ -144,6 +145,19 @@ pub async fn export_images(
         failed_files,
         failed_hashes,
     })
+}
+
+/// 只打开本会话实际导出的目录，不接受来自 WebView 的任意路径。
+#[tauri::command]
+pub fn open_export_folder(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<Mutex<SessionState>>>,
+) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let dir = state.lock().map_err(|e| e.to_string())?.last_export.clone()
+        .filter(|path| path.is_dir()).ok_or("导出目录不可用")?;
+    app.opener().open_path(dir.to_string_lossy().to_string(), None::<String>)
+        .map_err(|e| e.to_string())
 }
 
 // ─── 辅助函数 ─────────────────────────────────────────

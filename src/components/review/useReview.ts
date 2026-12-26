@@ -3,7 +3,7 @@ import type { GroupData, ImageMetadata } from '../../types';
 import { useAppStore } from '../../stores/useAppStore';
 import { useCanvasStore } from '../../stores/useCanvasStore';
 import { useSelectionStore } from '../../stores/useSelectionStore';
-import { candidate, clamp, grid } from './geometry';
+import { candidate, clamp, grid, ratio } from './geometry';
 import { useLens } from './useLens';
 
 export type Mode = 'grid' | 'compare' | 'review' | 'single';
@@ -18,21 +18,42 @@ function indexPhotos(groups: GroupData[]) {
   return photos;
 }
 
-export function useReview(groups: GroupData[], metadata: Map<string, ImageMetadata>, disabled: boolean) {
+export function useReview(
+  groups: GroupData[],
+  metadata: Map<string, ImageMetadata>,
+  disabled: boolean,
+) {
   const root = useRef<HTMLDivElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const [bounds, setBounds] = useState({ width: 1, height: 1 });
   const [scroll, setScroll] = useState(0);
-  const [mode, setMode] = useState<Mode>('grid');
+  const [mode, renderMode] = useState<Mode>('grid');
+  const origin = useRef<Map<string, DOMRect>>();
+  function setMode(next: Mode) {
+    if (mode === next) return;
+    const nodes = viewport.current?.querySelectorAll<HTMLElement>('[data-frame]') ?? [];
+    origin.current = new Map(
+      Array.from(nodes, (el) => [el.dataset.frame!, el.getBoundingClientRect()]),
+    );
+    renderMode(next);
+  }
   const [current, setCurrent] = useState(groups[0].pictureHashes[0]);
   const [right, setRight] = useState('');
   const [reviewHash, setReviewHash] = useState('');
+  const [removed, setRemoved] = useState('');
+  const [detail, setDetail] = useState(false);
+  const [onlyPicks, setOnlyPicks] = useState(false);
+  const history = useRef<
+    { mode: Mode; current: string; right: string; scroll: number; only: boolean }[]
+  >([]);
+  const pendingScroll = useRef<number>();
+  const inspectNext = useRef(false);
   const selection = useSelectionStore();
   const options = useCanvasStore();
   const photos = useMemo(() => indexPhotos(groups), [groups]);
   const picked = useMemo(
-    () => Array.from(photos.keys()).filter((h) => selection.selectedHashes.has(h)),
-    [photos, selection.selectedHashes],
+    () => Array.from(photos.keys()).filter((h) => selection.selectedHashes.has(h) || h === removed),
+    [photos, selection.selectedHashes, removed],
   );
   const groupIndex = photos.get(current)?.groupIndex ?? 0;
   const group = groups[groupIndex];
@@ -40,19 +61,54 @@ export function useReview(groups: GroupData[], metadata: Map<string, ImageMetada
   const active = hashes.includes(current) ? current : hashes[0];
   const review = picked.includes(reviewHash) ? reviewHash : picked[0];
   const compare = mode === 'compare' && hashes.length > 1;
-  const other =
-    right !== active && hashes.includes(right) ? right : candidate(hashes, active, active, 1);
+  const candidates = useMemo(
+    () => hashes.filter((h) => h !== active && (!onlyPicks || selection.selectedHashes.has(h))),
+    [hashes, active, onlyPicks, selection.selectedHashes],
+  );
+  const other = candidates.includes(right) ? right : candidates[0];
   const frames = useMemo(
-    () => (mode === 'review' ? picked : mode === 'single' ? [active] : compare && other ? [active, other] : hashes),
+    () =>
+      mode === 'review'
+        ? picked
+        : mode === 'single'
+          ? [active]
+          : compare
+            ? other
+              ? [active, other]
+              : [active]
+            : hashes,
     [mode, picked, compare, active, other, hashes],
   );
-  const focus = mode === 'review' ? review : compare ? other! : active;
+  const focus = mode === 'review' ? review : compare ? other : active;
   const zoom = useLens(root, hashes, metadata, disabled || mode === 'review');
-  const layout = useMemo(
-    () => grid(frames, metadata, bounds.width, bounds.height, compare),
-    [frames, metadata, bounds, compare],
-  );
-  const home = useRef(0);
+  const allowSplit =
+    mode === 'grid' &&
+    frames.length === 3 &&
+    bounds.height >= 455 &&
+    bounds.width >= 760 &&
+    frames.every((h) => ratio(metadata.get(h)) > 1) &&
+    zoom.lens.scale > 1;
+  const layout = useMemo(() => {
+    if (allowSplit) {
+      const row = grid(frames, metadata, bounds.width, (bounds.height - 8) / 2, false);
+      if (row.cols === frames.length) {
+        for (const tile of row.tiles)
+          tile.y = Math.max(0, (bounds.height - 2 * tile.height - 8) / 2);
+        return { ...row, height: bounds.height, split: true };
+      }
+    }
+    const normal = grid(
+      frames,
+      metadata,
+      bounds.width,
+      bounds.height,
+      compare,
+      detail && mode !== 'single',
+      compare ? 34 : mode === 'review' ? 32 : 0,
+    );
+    return { ...normal, split: false };
+  }, [frames, metadata, bounds, compare, detail, mode, allowSplit]);
+  const split = layout.split;
 
   useLayoutEffect(() => {
     const el = viewport.current!;
@@ -60,7 +116,9 @@ export function useReview(groups: GroupData[], metadata: Map<string, ImageMetada
       const { paddingLeft, paddingTop } = getComputedStyle(el);
       const width = Math.max(1, el.clientWidth - 2 * parseFloat(paddingLeft));
       const height = Math.max(1, el.clientHeight - 2 * parseFloat(paddingTop));
-      setBounds((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
+      setBounds((prev) =>
+        prev.width === width && prev.height === height ? prev : { width, height },
+      );
     };
     resize();
     const observer = new ResizeObserver(resize);
@@ -77,37 +135,95 @@ export function useReview(groups: GroupData[], metadata: Map<string, ImageMetada
 
   useLayoutEffect(() => {
     if (!photos.has(current)) setCurrent(active);
-    if (mode === 'compare' && !compare) setMode('grid');
+    if (zoom.lens.scale > 1 && hashes.some((h) => !zoom.lens.anchors.has(h))) zoom.reset();
+    if (mode === 'compare' && !compare) {
+      history.current = [];
+      setMode('grid');
+    }
     useSelectionStore.getState().reconcile(new Set(photos.keys()));
   }, [photos]); // Regroup by hash, never by a transient group index.
 
-  // Keep the keyboard frame visible on navigation, not on manual scroll or metadata updates.
-  useLayoutEffect(() => {
+  function reveal() {
     const el = viewport.current!;
     const tile = layout.tiles.find((t) => t.hash === focus);
-    if (mode === 'grid') el.scrollTop = home.current;
-    if (tile) {
+    if (pendingScroll.current != null) {
+      el.scrollTop = pendingScroll.current;
+      pendingScroll.current = undefined;
+    } else if (tile && !compare) {
+      const bottom = tile.y + tile.height + (mode === 'review' ? 32 : 0);
       if (tile.y < el.scrollTop) el.scrollTop = tile.y;
-      if (tile.y + tile.height > el.scrollTop + bounds.height)
-        el.scrollTop = tile.y + tile.height - bounds.height;
+      else if (bottom > el.scrollTop + bounds.height) el.scrollTop = bottom - bounds.height;
     }
     setScroll(el.scrollTop);
-    if (mode === 'grid') home.current = el.scrollTop;
-  }, [mode, group, focus, bounds]);
+  }
+  // Manual scroll and score updates never move the keyboard cursor.
+  useLayoutEffect(reveal, [mode, group, focus, bounds, detail, split]);
 
-  function switchMode(next: Mode, locate?: string) {
+  function locate(hash: string) {
+    if (!photos.has(hash)) return;
+    history.current = [];
+    setRemoved('');
+    setOnlyPicks(false);
+    setCurrent(hash);
+    setMode('grid');
+    zoom.reset();
+    if (hash === focus && mode === 'grid') reveal();
+  }
+
+  function back() {
+    const source = history.current.pop();
+    zoom.reset();
+    setOnlyPicks(source?.mode === 'compare' && source.only);
+    if (source) {
+      if (source.mode === 'review' || (source.mode === 'grid' && mode === 'review')) {
+        setCurrent(source.current);
+        pendingScroll.current = source.scroll;
+      }
+      if (source.mode === 'grid' && source.current === active)
+        pendingScroll.current = source.scroll;
+      if (source.mode === 'single' && mode === 'review') setCurrent(source.current);
+      if (source.mode === 'compare') {
+        setCurrent(source.current);
+        setRight(source.right);
+      }
+    }
+    setMode(source?.mode ?? 'grid');
+  }
+
+  function switchMode(next: Mode, hash?: string) {
+    if (next === 'grid') return locate(hash ?? active);
     if (next === mode) return;
-    if (mode === 'grid') home.current = viewport.current!.scrollTop;
-    if (next === 'review') {
-      setReviewHash(selection.selectedHashes.has(active) ? active : (picked[0] ?? ''));
+    const fixed = hash ?? (mode === 'review' ? review : active);
+    if (!fixed && next !== 'review') return;
+    const seq = groups[photos.get(fixed)?.groupIndex ?? groupIndex].pictureHashes;
+    if (next === 'compare' && seq.length < 2) return;
+    const previous = history.current.map((item) => item.mode).lastIndexOf(next);
+    if (previous >= 0 && !hash) {
+      history.current.length = previous + 1;
+      return back();
+    }
+    history.current.push({
+      mode,
+      current: active,
+      right: other,
+      scroll: viewport.current!.scrollTop,
+      only: onlyPicks,
+    });
+    zoom.forgetPointer();
+    zoom.setAiming(false);
+    setOnlyPicks(false);
+    if (mode === 'review') {
+      setReviewHash(fixed);
+      setRemoved('');
       zoom.reset();
     }
-    if (locate) setCurrent(locate);
+    if (next === 'review') {
+      setReviewHash(selection.selectedHashes.has(focus) ? focus : (picked[0] ?? ''));
+      setRemoved('');
+      zoom.reset();
+    } else setCurrent(fixed);
     if (next === 'compare') {
-      const fixed = mode === 'review' && review ? review : active;
-      const seq = groups[photos.get(fixed)!.groupIndex].pictureHashes;
-      if (seq.length < 2) return;
-      setCurrent(fixed);
+      setOnlyPicks(false);
       setRight(
         seq.find((h) => h !== fixed && selection.selectedHashes.has(h)) ??
           candidate(seq, fixed, fixed, 1)!,
@@ -116,11 +232,20 @@ export function useReview(groups: GroupData[], metadata: Map<string, ImageMetada
     setMode(next);
   }
 
+  useLayoutEffect(() => {
+    if (mode !== 'single' || !inspectNext.current) return;
+    inspectNext.current = false;
+    zoom.toggle(active);
+  }, [mode, active]);
+
   function go(index: number) {
     if (compare) {
-      if (hashes[index] && hashes[index] !== active) setRight(hashes[index]);
+      if (candidates.includes(hashes[index])) {
+        zoom.unlink();
+        zoom.forgetPointer();
+        setRight(hashes[index]);
+      }
     } else if (groups[index] && index !== groupIndex) {
-      home.current = 0;
       setCurrent(groups[index].pictureHashes[0]);
       zoom.changeGroup(groups[index].pictureHashes);
     }
@@ -128,20 +253,32 @@ export function useReview(groups: GroupData[], metadata: Map<string, ImageMetada
 
   function step(direction: number) {
     if (!focus) return;
-    if (compare) setRight(candidate(hashes, active, focus, Math.sign(direction))!);
-    else {
+    zoom.forgetPointer();
+    if (compare) {
+      zoom.unlink();
+      setRight(
+        candidates[
+          (candidates.indexOf(focus) + Math.sign(direction) + candidates.length) % candidates.length
+        ],
+      );
+    } else {
       const sequence = mode === 'single' ? hashes : frames;
       const hash = sequence[clamp(sequence.indexOf(focus) + direction, 0, sequence.length - 1)];
-      if (mode === 'review') setReviewHash(hash);
-      else setCurrent(hash);
+      if (mode === 'review') {
+        setRemoved('');
+        setReviewHash(
+          hash === removed ? (sequence[sequence.indexOf(hash) - Math.sign(direction)] ?? '') : hash,
+        );
+      } else setCurrent(hash);
     }
   }
 
   function pick(hash: string) {
+    if (!hash) return;
     if (mode === 'grid') setCurrent(hash);
     if (mode === 'review') {
-      const i = picked.indexOf(hash);
-      setReviewHash(picked[i + 1] ?? picked[i - 1] ?? '');
+      setReviewHash(hash);
+      setRemoved(selection.selectedHashes.has(hash) ? hash : '');
     }
     selection.toggleSelection(hash);
   }
@@ -149,6 +286,7 @@ export function useReview(groups: GroupData[], metadata: Map<string, ImageMetada
   return {
     root,
     viewport,
+    origin,
     mode,
     groupIndex,
     hashes,
@@ -163,6 +301,24 @@ export function useReview(groups: GroupData[], metadata: Map<string, ImageMetada
     zoom,
     setScroll,
     switchMode,
+    back,
+    locate,
+    reveal,
+    split,
+    detail,
+    setDetail,
+    inspectReview: () => {
+      inspectNext.current = true;
+      switchMode('single', review);
+    },
+    onlyPicks,
+    setOnlyPicks,
+    candidates,
+    removed,
+    source: history.current[history.current.length - 1]?.mode,
+    offscreen: !!layout.tiles.find(
+      (t) => t.hash === focus && (t.y + t.height < scroll || t.y > scroll + bounds.height),
+    ),
     go,
     step,
     pick,
@@ -171,6 +327,9 @@ export function useReview(groups: GroupData[], metadata: Map<string, ImageMetada
         ? !!review && groups[photos.get(review)!.groupIndex].pictureHashes.length > 1
         : hashes.length > 1,
     swap: () => {
+      if (!focus) return;
+      zoom.unlink();
+      setOnlyPicks(false);
       setCurrent(focus);
       setRight(active);
     },

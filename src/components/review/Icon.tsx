@@ -1,4 +1,11 @@
 const paths = {
+  down: 'M6 9l6 6 6-6',
+  folder: 'M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v11H3zM3 10h18',
+  swap: 'M3 8h17l-4-4M21 16H4l4 4',
+  options:
+    'M3 7h10m4 0h4M3 17h4m4 0h10M17 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M11 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
+  aim: 'M12 2v5m10 5h-5M12 22v-5M2 12h5m13 0a8 8 0 1 1-16 0 8 8 0 1 1 16 0',
+  single: 'M3 5h18v14H3z',
   expand: 'M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6',
   collapse: 'M9 3v6H3m12-6v6h6m0 6h-6v6M9 21v-6H3',
   grid: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',

@@ -3,13 +3,20 @@
 import { createServer } from 'vite';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
 
-async function exercise({ folderPath, targetDir, count }) {
+async function exercise({ folderPath, targetDir, empty, invalid, cancelled, damaged, count }) {
   if (!window.__TAURI_INTERNALS__) return;
   const send = (data) => fetch('/__bulbul_qa', { method: 'POST', body: JSON.stringify(data) });
   const check = (condition, message) => {
@@ -36,7 +43,11 @@ async function exercise({ folderPath, targetDir, count }) {
     let scores = 0,
       exported = 0;
     await listen('processing-progress', ({ payload }) => progress.add(payload.state));
-    await listen('focus-score-update', () => scores++);
+    let firstScore;
+    await listen('focus-score-update', ({ payload }) => {
+      scores++;
+      if (!firstScore) firstScore = payload;
+    });
     await listen('export-progress', ({ payload }) => (exported = payload.current));
     const find = (selector) => document.querySelector(selector);
     const photo = (hash) => find('[data-photo="' + hash + '"]');
@@ -83,6 +94,12 @@ async function exercise({ folderPath, targetDir, count }) {
     const seq = groups[large].pictureHashes;
     photo(seq[0]).click();
     await until(() => selection.getState().selectedCount === 1, '连拍选片');
+    const density = [...document.querySelectorAll('nav button')].find(
+      (b) => b.textContent === '看大图',
+    );
+    check(density, '缺少密度切换');
+    density.click();
+    await pause(180);
     viewport.scrollTop = viewport.scrollHeight;
     await until(() => visible(seq.at(-1)), '长组末帧');
     check(viewport.scrollTop > 0, '未发生滚动');
@@ -105,6 +122,34 @@ async function exercise({ folderPath, targetDir, count }) {
       .find((el) => el.textContent.includes('已选'))
       .click();
     await until(() => find('[data-mode="review"]') && before.every(visible), '跨组复核');
+    const emptyResult = await api.invoke('process_folder', { folderPath: empty });
+    check(!emptyResult.groups.length, '空目录应无分组');
+    let offline = false;
+    try {
+      await api.invoke('process_folder', { folderPath: invalid });
+    } catch {
+      offline = true;
+    }
+    check(offline, '离线目录应报错');
+    const failures = await api.invoke('process_folder', { folderPath: damaged });
+    check(!failures.groups.length && failures.failedPreviews?.length === 1, '损坏预览明细');
+    let cancelling;
+    const unlisten = await listen('processing-progress', ({ payload }) => {
+      if (!cancelling && payload.state === 'processing')
+        cancelling = api.invoke('cancel_processing');
+    });
+    const partial = await api.invoke('process_folder', { folderPath: cancelled }).catch((e) => {
+      if (!String(e).includes('已取消')) throw e;
+      return { groups: [] };
+    });
+    await cancelling;
+    unlisten();
+    check(cancelling && !partial.groups.length, '取消新目录未生效');
+    check((await api.invoke('get_current_folder')) === folderPath, '回退目录不一致');
+    check(
+      before.every((h) => selection.getState().selectedHashes.has(h)),
+      '目录回退丢失选片',
+    );
     const output = await api.invoke('export_images', {
       hashes: [...before, 'missing-qa-photo'],
       targetDir,
@@ -117,7 +162,14 @@ async function exercise({ folderPath, targetDir, count }) {
       '导出统计',
     );
     await until(() => scores > 0, '后台评分', 60000);
+    const currentMeta = await api.invoke('get_metadata', { hash: firstScore.hash });
+    check(
+      currentMeta.focusScore === firstScore.score &&
+        currentMeta.focusScoreMethod === firstScore.method,
+      '评分事件与后续元数据查询不一致',
+    );
     await send({
+      scoreConsistent: true,
       selected: before.map((h) => info.find((p) => p.hash === h).name),
       scores,
       exported,
@@ -157,7 +209,24 @@ try {
     done = resolve;
     fail = reject;
   });
-  const config = JSON.stringify({ folderPath, targetDir, count: originals.size });
+  const empty = join(temp, '空目录');
+  mkdirSync(empty);
+  const cancelled = join(temp, '中途取消'),
+    damaged = join(temp, '预览损坏');
+  mkdirSync(cancelled);
+  mkdirSync(damaged);
+  writeFileSync(join(damaged, 'bad.jpg'), 'not a photograph');
+  for (let j = 0; j < 12; j++)
+    copyFileSync(join(samples, 'bird0.jpg'), join(cancelled, j + '.jpg'));
+  const config = JSON.stringify({
+    folderPath,
+    targetDir,
+    empty,
+    cancelled,
+    damaged,
+    invalid: join(temp, '不存在'),
+    count: originals.size,
+  });
   server = await createServer({
     server: { host: '127.0.0.1', port: 5180, strictPort: true, hmr: false },
     plugins: [
@@ -169,7 +238,8 @@ try {
           if (id === '@tauri-apps/plugin-fs') return '\0qa-settings';
         },
         load(id) {
-          if (id === '\0qa-settings') return `
+          if (id === '\0qa-settings')
+            return `
             export const BaseDirectory = { AppData: 0 };
             export const exists = async () => true;
             export const mkdir = async () => {};
@@ -233,7 +303,7 @@ try {
     }
   }
   console.log(
-    'PASS · Tauri / 真实预览 / 滚动 / 跨组复核 / 重分组 / 导出逐字节一致 / 同名保护 / 缓存重开',
+    'PASS · Tauri / 真实预览 / 空与失败目录回退 / 滚动 / 跨组复核 / 重分组 / 导出逐字节一致 / 同名保护 / 缓存重开',
   );
 } catch (error) {
   console.error(trace.slice(-1100));

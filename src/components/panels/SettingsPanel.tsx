@@ -1,3 +1,7 @@
+import { useFocusScope } from '../../hooks/useFocusScope';
+import { useSelectionStore } from '../../stores/useSelectionStore';
+import { useToastStore } from '../../stores/useToastStore';
+import { ask } from '@tauri-apps/plugin-dialog';
 // ============================================================
 // 设置面板 (SettingsPanel)
 //
@@ -7,7 +11,7 @@
 
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { DURATION, EASE } from '../../utils/motionTokens';
+import { DURATION, EASE, prefersReducedMotion } from '../../utils/motionTokens';
 import { Slider } from '../common/Slider';
 import { useGroupingStore } from '../../stores/useGroupingStore';
 import { useCanvasStore } from '../../stores/useCanvasStore';
@@ -39,7 +43,12 @@ export interface SettingsPanelProps {
 function IconClose() {
   return (
     <svg width="12" height="12" viewBox="0 0 15 15" fill="none">
-      <path d="M11.5 3.5l-8 8M3.5 3.5l8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      <path
+        d="M11.5 3.5l-8 8M3.5 3.5l8 8"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
     </svg>
   );
 }
@@ -47,8 +56,20 @@ function IconClose() {
 function IconRefresh() {
   return (
     <svg width="14" height="14" viewBox="0 0 15 15" fill="none">
-      <path d="M1.5 7.5a6 6 0 0 1 10.9-3.5M13.5 7.5a6 6 0 0 1-10.9 3.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M12.5 1v3h-3M2.5 14v-3h3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+      <path
+        d="M1.5 7.5a6 6 0 0 1 10.9-3.5M13.5 7.5a6 6 0 0 1-10.9 3.5"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M12.5 1v3h-3M2.5 14v-3h3"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }
@@ -57,7 +78,15 @@ function IconRefresh() {
 function IconGrouping() {
   return (
     <svg width="14" height="14" viewBox="0 0 15 15" fill="none">
-      <rect x="1.5" y="1.5" width="4.5" height="4.5" rx="1" stroke="currentColor" strokeWidth="1.2" />
+      <rect
+        x="1.5"
+        y="1.5"
+        width="4.5"
+        height="4.5"
+        rx="1"
+        stroke="currentColor"
+        strokeWidth="1.2"
+      />
       <rect x="9" y="1.5" width="4.5" height="4.5" rx="1" stroke="currentColor" strokeWidth="1.2" />
       <rect x="1.5" y="9" width="4.5" height="4.5" rx="1" stroke="currentColor" strokeWidth="1.2" />
       <rect x="9" y="9" width="4.5" height="4.5" rx="1" stroke="currentColor" strokeWidth="1.2" />
@@ -80,8 +109,19 @@ function IconCache() {
 function IconUpdate() {
   return (
     <svg width="14" height="14" viewBox="0 0 15 15" fill="none">
-      <path d="M7.5 2v7M4.5 6l3 3 3-3" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M2.5 10.5v1a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2v-1" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+      <path
+        d="M7.5 2v7M4.5 6l3 3 3-3"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M2.5 10.5v1a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2v-1"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+      />
     </svg>
   );
 }
@@ -91,7 +131,12 @@ function IconAbout() {
   return (
     <svg width="12" height="12" viewBox="0 0 15 15" fill="none">
       <circle cx="7.5" cy="7.5" r="6" stroke="currentColor" strokeWidth="1.2" />
-      <path d="M7.5 10V7M7.5 5h.007" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+      <path
+        d="M7.5 10V7M7.5 5h.007"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinecap="round"
+      />
     </svg>
   );
 }
@@ -99,7 +144,16 @@ function IconAbout() {
 /** 放大镜图标 */
 function IconLoupe() {
   return (
-    <svg width="14" height="14" viewBox="0 0 15 15" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 15 15"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       <circle cx="6" cy="6" r="4" />
       <line x1="9" y1="9" x2="13" y2="13" />
     </svg>
@@ -108,7 +162,14 @@ function IconLoupe() {
 
 // ─── 组件 ─────────────────────────────────────────────
 
-type UpdateStatus = 'idle' | 'checking' | 'upToDate' | 'available' | 'downloading' | 'installing' | 'error';
+type UpdateStatus =
+  | 'idle'
+  | 'checking'
+  | 'upToDate'
+  | 'available'
+  | 'downloading'
+  | 'installing'
+  | 'error';
 
 /** 开关行 */
 function ToggleRow({
@@ -136,7 +197,13 @@ function ToggleRow({
   );
 }
 
-export function SettingsPanel({ open, onClose, onCacheCleared, onOpenAbout, processingState }: SettingsPanelProps) {
+export function SettingsPanel({
+  open,
+  onClose,
+  onCacheCleared,
+  onOpenAbout,
+  processingState,
+}: SettingsPanelProps) {
   // 分组参数
   const similarityThreshold = useGroupingStore((s) => s.similarityThreshold);
   const timeGapSeconds = useGroupingStore((s) => s.timeGapSeconds);
@@ -145,14 +212,17 @@ export function SettingsPanel({ open, onClose, onCacheCleared, onOpenAbout, proc
   const hasGroups = useAppStore((s) => s.groups.length > 0);
   const view = useCanvasStore();
   const currentFolder = useAppStore((s) => s.currentFolder);
-  const { startProcessing, cancelProcessing, regroupWith } = useProcessing(false);
+  const reduced = prefersReducedMotion();
+  const scope = useFocusScope<HTMLDivElement>(open);
+  const { cancelProcessing, regroupWith } = useProcessing(false);
 
   // 处理是否处于活跃状态
-  const isActive = processingState === 'scanning'
-    || processingState === 'processing'
-    || processingState === 'analyzing'
-    || processingState === 'grouping'
-    || processingState === 'focus_scoring';
+  const isActive =
+    processingState === 'scanning' ||
+    processingState === 'processing' ||
+    processingState === 'analyzing' ||
+    processingState === 'grouping' ||
+    processingState === 'focus_scoring';
 
   // 缓存
   const [cacheInfo, setCacheInfo] = useState<CacheSizeInfo | null>(null);
@@ -170,15 +240,30 @@ export function SettingsPanel({ open, onClose, onCacheCleared, onOpenAbout, proc
   const [totalBytes, setTotalBytes] = useState<number | null>(null);
 
   const regroupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const revision = useRef(0);
+  const applied = useRef({ similarityThreshold, timeGapSeconds });
+  const queue = useRef(Promise.resolve());
+  const [feedback, setFeedback] = useState('');
+  const [retry, setRetry] = useState<[number, number]>();
+  const notify = useToastStore((s) => s.addToast);
+  useEffect(() => {
+    const { similarityThreshold, timeGapSeconds } = useGroupingStore.getState();
+    applied.current = { similarityThreshold, timeGapSeconds };
+    setFeedback('');
+    setRetry(undefined);
+    revision.current++;
+  }, [currentFolder]);
   const cancelAndClearRef = useRef(false);
 
-  useEffect(() => () => {
-    if (regroupTimerRef.current) clearTimeout(regroupTimerRef.current);
-  }, [currentFolder]);
+  useEffect(
+    () => () => {
+      if (regroupTimerRef.current) clearTimeout(regroupTimerRef.current);
+    },
+    [currentFolder],
+  );
 
-  const isUpdateBusy = updateStatus === 'checking'
-    || updateStatus === 'downloading'
-    || updateStatus === 'installing';
+  const isUpdateBusy =
+    updateStatus === 'checking' || updateStatus === 'downloading' || updateStatus === 'installing';
 
   const fetchCacheSize = useCallback(async () => {
     setCacheLoading(true);
@@ -226,12 +311,34 @@ export function SettingsPanel({ open, onClose, onCacheCleared, onOpenAbout, proc
     (similarity: number, timeGap: number) => {
       if (!hasGroups) return;
       if (regroupTimerRef.current) clearTimeout(regroupTimerRef.current);
+      const id = ++revision.current;
+      setFeedback('正在重分组');
+      setRetry(undefined);
       regroupTimerRef.current = setTimeout(() => {
         regroupTimerRef.current = null;
-        regroupWith(similarity, timeGap);
+        queue.current = queue.current.then(async () => {
+          if (revision.current !== id) return;
+          const before = useAppStore.getState().groups.length;
+          try {
+            const after = await regroupWith(similarity, timeGap);
+            if (!after) return;
+            applied.current = { similarityThreshold: similarity, timeGapSeconds: timeGap };
+            if (revision.current !== id) return;
+            const kept = useSelectionStore.getState().selectedCount;
+            setFeedback(
+              before + ' 组 → ' + after + ' 组' + (kept ? ' · 保留 ' + kept + ' 张入选' : ''),
+            );
+          } catch {
+            if (revision.current !== id) return;
+            useGroupingStore.setState(applied.current);
+            setRetry([similarity, timeGap]);
+            setFeedback('重分组失败，已还原');
+            notify({ type: 'error', message: '重分组失败，已还原参数' });
+          }
+        });
       }, 500);
     },
-    [hasGroups, regroupWith],
+    [hasGroups, regroupWith, notify],
   );
 
   const handleSimilarityChange = useCallback(
@@ -275,7 +382,9 @@ export function SettingsPanel({ open, onClose, onCacheCleared, onOpenAbout, proc
 
     try {
       const result = await checkForUpdate();
-      const nextCurrentVersion = result.available ? result.update.currentVersion : result.currentVersion;
+      const nextCurrentVersion = result.available
+        ? result.update.currentVersion
+        : result.currentVersion;
       setCurrentVersion(nextCurrentVersion);
 
       if (!result.available) {
@@ -296,6 +405,16 @@ export function SettingsPanel({ open, onClose, onCacheCleared, onOpenAbout, proc
 
   const handleInstallUpdate = useCallback(async () => {
     if (isUpdateBusy || !updateInfo) return;
+    const selection = useSelectionStore.getState();
+    if (
+      (selection.selectedCount || selection.skipped.size) &&
+      !(await ask('更新后将清除本次选片标记，原片不受影响。', {
+        title: '安装更新',
+        okLabel: '继续更新',
+        cancelLabel: '取消',
+      }))
+    )
+      return;
 
     setUpdateStatus('downloading');
     setUpdateMessage('正在下载更新...');
@@ -322,7 +441,11 @@ export function SettingsPanel({ open, onClose, onCacheCleared, onOpenAbout, proc
     } catch (err) {
       setUpdateInfo(null);
       setUpdateStatus('error');
-      setUpdateMessage(err instanceof Error ? `${err.message} 请重新检查更新后再试。` : '安装更新失败，请重新检查更新后再试。');
+      setUpdateMessage(
+        err instanceof Error
+          ? `${err.message} 请重新检查更新后再试。`
+          : '安装更新失败，请重新检查更新后再试。',
+      );
     }
   }, [isUpdateBusy, updateInfo]);
 
@@ -356,34 +479,42 @@ export function SettingsPanel({ open, onClose, onCacheCleared, onOpenAbout, proc
     return () => clearTimeout(timer);
   }, [confirmClear]);
 
-  const updateProgressText = updateStatus === 'downloading'
-    ? totalBytes !== null
-      ? `${formatCacheSize(downloadedBytes)} / ${formatCacheSize(totalBytes)}`
-      : downloadedBytes > 0
-        ? formatCacheSize(downloadedBytes)
-        : ''
-    : '';
+  const updateProgressText =
+    updateStatus === 'downloading'
+      ? totalBytes !== null
+        ? `${formatCacheSize(downloadedBytes)} / ${formatCacheSize(totalBytes)}`
+        : downloadedBytes > 0
+          ? formatCacheSize(downloadedBytes)
+          : ''
+      : '';
 
   return (
     <AnimatePresence>
       {open && (
         <motion.div
           className={cls.overlay}
-          initial={{ opacity: 0 }}
+          initial={reduced ? false : { opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: DURATION.normal, ease: EASE.standard }}
+          transition={{ duration: reduced ? 0 : DURATION.normal, ease: EASE.standard }}
         >
           {/* 遮罩 */}
           <div className={cls.backdrop} onClick={onClose} />
 
           {/* 面板 */}
           <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label="设置"
+            ref={scope}
             className={cls.panel}
-            initial={{ x: 320 }}
+            initial={reduced ? false : { x: '100%' }}
             animate={{ x: 0 }}
-            exit={{ x: 320 }}
-            transition={{ duration: DURATION.slow, ease: EASE.outQuint }}
+            exit={{
+              x: reduced ? 0 : '100%',
+              transition: { duration: reduced ? 0 : DURATION.normal },
+            }}
+            transition={{ duration: reduced ? 0 : DURATION.slow, ease: EASE.outQuint }}
           >
             {/* 头部 */}
             <div className={cls.header}>
@@ -401,6 +532,22 @@ export function SettingsPanel({ open, onClose, onCacheCleared, onOpenAbout, proc
                     <IconGrouping />
                   </span>
                   <span className={cls.groupTitle}>分组参数</span>
+                  <span className={cls.groupHeaderMeta} role="status">
+                    {feedback || '仅重新分组'}
+                  </span>
+                  {retry && (
+                    <button
+                      onClick={() => {
+                        useGroupingStore.setState({
+                          similarityThreshold: retry[0],
+                          timeGapSeconds: retry[1],
+                        });
+                        scheduleRegroup(...retry);
+                      }}
+                    >
+                      重试
+                    </button>
+                  )}
                 </div>
 
                 {/* 相似度 */}
@@ -451,9 +598,21 @@ export function SettingsPanel({ open, onClose, onCacheCleared, onOpenAbout, proc
                   <span className={cls.groupTitle}>交互</span>
                 </div>
 
-                <ToggleRow label="常驻照片信息" checked={view.showImageInfo} onToggle={view.toggleImageInfo} />
-                <ToggleRow label="鸟种检测框" checked={view.showDetectionOverlay} onToggle={view.toggleDetectionOverlay} />
-                <ToggleRow label="直方图" checked={view.showHistogram} onToggle={view.toggleHistogram} />
+                <ToggleRow
+                  label="常驻照片信息"
+                  checked={view.showImageInfo}
+                  onToggle={view.toggleImageInfo}
+                />
+                <ToggleRow
+                  label="鸟种检测框"
+                  checked={view.showDetectionOverlay}
+                  onToggle={view.toggleDetectionOverlay}
+                />
+                <ToggleRow
+                  label="直方图"
+                  checked={view.showHistogram}
+                  onToggle={view.toggleHistogram}
+                />
               </div>
 
               {/* ── 缓存管理 ── */}
@@ -488,15 +647,11 @@ export function SettingsPanel({ open, onClose, onCacheCleared, onOpenAbout, proc
                           {cacheInfo ? formatCacheSize(cacheInfo.totalSize) : '—'}
                         </span>
                         {cacheInfo && (
-                          <span className={cls.cacheFileCount}>
-                            {cacheInfo.fileCount} 个文件
-                          </span>
+                          <span className={cls.cacheFileCount}>{cacheInfo.fileCount} 个文件</span>
                         )}
                       </div>
                     </div>
-                    {cacheInfo && (
-                      <div className={cls.cachePath}>{cacheInfo.cacheDir}</div>
-                    )}
+                    {cacheInfo && <div className={cls.cachePath}>{cacheInfo.cacheDir}</div>}
                   </>
                 )}
 
@@ -505,8 +660,13 @@ export function SettingsPanel({ open, onClose, onCacheCleared, onOpenAbout, proc
                 <div className={cls.actionsRow}>
                   <button
                     className={`${cls.actionBtn} ${cls.actionBtnTinted}`}
-                    onClick={() => currentFolder && startProcessing(currentFolder, true)}
-                    disabled={!currentFolder || isActive || processingState === 'cancelling'}
+                    onClick={onCacheCleared}
+                    disabled={
+                      !currentFolder ||
+                      clearingCache ||
+                      isActive ||
+                      processingState === 'cancelling'
+                    }
                     title="强制重新处理当前目录"
                     aria-label="重新处理"
                   >

@@ -1,11 +1,11 @@
-import { useMemo } from 'react';
+import { useMemo, useState, useLayoutEffect, useEffect } from 'react';
 import type { MouseEvent } from 'react';
-import { motion, useReducedMotion } from 'motion/react';
+import { useReducedMotion } from 'motion/react';
 import type { ImageLoader } from '../../hooks/useImageLoader';
 import { DURATION, EASE } from '../../utils/motionTokens';
 import type { ImageMetadata } from '../../types';
 import { visibleRows } from '../../utils/viewport';
-import { crop } from './geometry';
+import { bestFocus, crop, type Tile } from './geometry';
 import { relative } from './useLens';
 import { Preview, Histogram } from './Preview';
 import { Icon } from './Icon';
@@ -19,167 +19,293 @@ interface Props {
   context: (e: MouseEvent, hash: string) => void;
 }
 
-function photoInfo(meta?: ImageMetadata) {
-  if (!meta) return '';
-  return [
-    meta.focusScore != null
-      ? '合焦 ' + Math.round(meta.focusScore)
-      : meta.focusScoreMethod === 'Undetected'
-        ? '未检出'
-        : '',
-    meta.focalLength && meta.focalLength + 'mm',
-    meta.fNumber && 'ƒ/' + meta.fNumber,
-    meta.exposureTime,
-    meta.isoSpeed && 'ISO ' + meta.isoSpeed,
-  ]
-    .filter(Boolean)
-    .join('  ·  ');
+function score(meta?: ImageMetadata) {
+  if (!meta) return '暂无评分';
+  if (meta.focusScore != null) return '合焦 ' + Math.round(meta.focusScore);
+  if (meta.focusScoreMethod === 'Undetected') return '未检出';
+  return meta.focusScoreMethod ? '暂无评分' : '评分中';
 }
 
-export function PhotoGrid({ view: v, loader, metadata, context }: Props) {
-  const { lens, transition, toggle } = v.zoom;
-  const review = v.mode === 'review';
+function Frame({
+  view: v,
+  loader,
+  metadata,
+  context,
+  tile,
+  best,
+}: Props & { tile: Tile; best: string }) {
+  const { hash, x, y, width, height } = tile;
+  const { lens, transition, aiming, aim } = v.zoom;
+  const [status, setStatus] = useState('预览中');
+  const [attempt, retry] = useState(0);
+  const review = v.mode === 'review',
+    single = v.mode === 'single';
+  const { name, groupIndex } = v.photos.get(hash)!;
+  const selected = v.selection.selectedHashes.has(hash);
+  const meta = metadata.get(hash);
+  const fixed = v.compare && hash === v.active;
+  const p = crop(lens, hash);
+  const z = lens.scale;
+  const transform =
+    'translate(' + (0.5 - p.x * z) * 100 + '%, ' + (0.5 - p.y * z) * 100 + '%) scale(' + z + ')';
+  const quality =
+    (z > 1 && v.compare) || single
+      ? 'original'
+      : v.compare || z > 1 || width * window.devicePixelRatio > 600
+        ? 'medium'
+        : 'thumbnail';
+  const failed = status === '仅中图' || status === '仅缩略图' || status === '预览失败';
+  const source =
+    status === '高清预览' && !/\.(jpe?g|png|webp|tiff?|bmp|heic|avif)$/i.test(name)
+      ? '内嵌预览'
+      : status;
+  const ordinal = String(v.hashes.indexOf(hash) + 1).padStart(2, '0');
+  const label = (aiming ? '定位放大 ' : selected ? '取消入选 ' : '入选 ') + name;
+  const info = [
+    score(meta),
+    meta?.focalLength && meta.focalLength + 'mm',
+    meta?.fNumber && 'ƒ/' + meta.fNumber,
+    meta?.exposureTime,
+    meta?.isoSpeed && 'ISO ' + meta.isoSpeed,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const removed = review && !selected;
+  const click = (e: MouseEvent<HTMLButtonElement>) => {
+    if (aiming) aim(hash, relative(e.currentTarget, e.clientX, e.clientY));
+    else v.pick(hash);
+  };
+  return (
+    <div
+      style={{ left: x, top: y, width, height }}
+      data-frame={hash}
+      className={[s.frame, selected ? s.chosen : '', hash === v.focus ? s.current : ''].join(' ')}
+      data-side={v.compare ? (fixed ? 'left' : 'right') : undefined}
+      onContextMenu={(e) => context(e, hash)}
+    >
+      {removed ? (
+        <div className={s.removed}>
+          <span>已取消</span>
+          <button onClick={() => v.pick(hash)}>撤销</button>
+        </div>
+      ) : (
+        <>
+          {v.compare && (
+            <div className={s.role}>
+              <strong>
+                {fixed ? (
+                  <>
+                    <Icon name="pin" />
+                    固定参照
+                  </>
+                ) : (
+                  '候选'
+                )}{' '}
+                {ordinal}
+                {!fixed && ' / ' + v.hashes.length}
+              </strong>
+              <span title={name}>{name}</span>
+              <span>{score(meta)}</span>
+              {!failed && <span>{source}</span>}
+            </div>
+          )}
+          {v.split && (
+            <button
+              className={s.overviewPic}
+              data-photo={hash}
+              aria-pressed={selected}
+              aria-label={'完整构图 ' + name}
+              onClick={(e) =>
+                aiming
+                  ? v.zoom.aimFull(hash, relative(e.currentTarget, e.clientX, e.clientY))
+                  : v.pick(hash)
+              }
+            >
+              <Preview
+                loader={loader}
+                hash={hash}
+                orientation={meta?.orientation}
+                quality="thumbnail"
+              />
+              <i
+                style={{
+                  width: 100 / z + '%',
+                  height: 100 / z + '%',
+                  left: (p.x - 0.5 / z) * 100 + '%',
+                  top: (p.y - 0.5 / z) * 100 + '%',
+                }}
+              />
+            </button>
+          )}
+          <button
+            aria-label={label}
+            aria-pressed={selected}
+            className={s.pic}
+            data-photo={hash}
+            style={v.split ? { top: height + 8 } : undefined}
+            onFocus={(e) => {
+              if (e.currentTarget.matches(':focus-visible')) v.focusFrame(hash);
+            }}
+            onClick={click}
+          >
+            <span
+              className={s.image}
+              style={{
+                transform,
+                transition: transition ? 'transform var(--transition-enter)' : 'none',
+              }}
+            >
+              <Preview
+                loader={loader}
+                hash={hash}
+                orientation={meta?.orientation}
+                quality={quality}
+                attempt={attempt}
+                onStatus={setStatus}
+                overlay={v.options.showDetectionOverlay ? meta : undefined}
+              />
+            </span>
+          </button>
+          {v.mode === 'grid' && v.canCompare && (
+            <button
+              className={s.pin}
+              title="设为参照 (C)"
+              aria-label={'设为参照 ' + name}
+              onClick={() => v.switchMode('compare', hash)}
+            >
+              <Icon name="pin" />
+            </button>
+          )}
+          {v.mode === 'grid' && v.hashes.length > 1 && hash === best && (
+            <span className={s.best} title="组内合焦最高" role="img" aria-label="组内合焦最高">
+              <Icon name="target" />
+            </span>
+          )}
+          {!single && (
+            <span aria-hidden="true" className={s.check}>
+              <Icon name="check" />
+            </span>
+          )}
+          {review ? (
+            <div className={s.origin}>
+              <button aria-label={'定位原组 ' + name} onClick={() => v.locate(hash)}>
+                第 {groupIndex + 1} 组
+              </button>
+              <span title={name}>{name}</span>
+            </div>
+          ) : (
+            <div className={s.meta}>
+              <span>{name}</span>
+              <span>{info}</span>
+            </div>
+          )}
+          {v.options.showHistogram && meta && <Histogram meta={meta} />}
+          {failed ? (
+            <button className={s.retry} title={name} onClick={() => retry(attempt + 1)}>
+              {status} · 重试
+            </button>
+          ) : (
+            single && (
+              <span className={s.resolution}>
+                {source} · {score(meta)}
+              </span>
+            )
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+export function PhotoGrid(props: Props) {
+  const { view: v, metadata, loader } = props;
+  const sequence = v.compare ? v.candidates : v.hashes;
+  useEffect(() => {
+    if (!(v.compare || v.mode === 'single') || !v.focus) return;
+    const index = sequence.indexOf(v.focus);
+    const neighbors = [sequence[index - 1], sequence[index + 1]].filter(Boolean);
+    // Only warm adjacent medium previews. Fast repeats cancel pending work.
+    const timer = setTimeout(() => {
+      for (const hash of neighbors) void loader.loadImage(hash, 1200);
+    }, 90);
+    return () => clearTimeout(timer);
+  }, [v.mode, v.compare, v.focus, sequence, loader]);
   const reduced = useReducedMotion();
-  const best = useMemo(() => {
-    let top = -1,
-      winner = '';
-    for (const hash of v.hashes) {
-      const score = metadata.get(hash)?.focusScore;
-      if (score != null && score > top) {
-        top = score;
-        winner = hash;
-      }
-    }
-    return winner;
-  }, [v.hashes, metadata]);
+  const best = useMemo(() => bestFocus(v.hashes, metadata), [v.hashes, metadata]);
   const height = v.viewport.current?.clientHeight || window.innerHeight;
-  const visible = visibleRows(v.layout.tiles, v.scroll - 50, v.scroll + height + 50);
-  const zoomed = lens.scale > 1;
+  const visible = v.compare
+    ? v.layout.tiles
+    : visibleRows(v.layout.tiles, v.scroll - 50, v.scroll + height + 50);
+  // Read final bounds after the ResizeObserver settles. Only animate one shared photo.
+  useLayoutEffect(() => {
+    const from = v.origin.current?.get(v.active);
+    v.origin.current = undefined;
+    const viewport = v.viewport.current!;
+    if (!from || reduced || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    let animation: Animation | undefined;
+    const frame = requestAnimationFrame(() => {
+      const el = Array.from(viewport.querySelectorAll<HTMLElement>('[data-frame]')).find(
+        (node) => node.dataset.frame === v.active,
+      );
+      if (!el?.animate || from.width < 8) return;
+      const to = el.getBoundingClientRect();
+      if (to.width < 8 || !to.height) return;
+      const move =
+        'translate(' +
+        (from.x - to.x) +
+        'px,' +
+        (from.y - to.y) +
+        'px) scale(' +
+        from.width / to.width +
+        ')';
+      animation = el.animate([{ transform: move }, { transform: 'none' }], {
+        duration: DURATION.normal * 1000,
+        easing: 'cubic-bezier(' + EASE.outQuint.join(',') + ')',
+      });
+    });
+    const stop = () => {
+      cancelAnimationFrame(frame);
+      animation?.cancel();
+    };
+    viewport.addEventListener('pointerdown', stop);
+    viewport.addEventListener('wheel', stop);
+    return () => {
+      viewport.removeEventListener('pointerdown', stop);
+      viewport.removeEventListener('wheel', stop);
+      stop();
+    };
+  }, [v.mode, v.active, v.viewport, v.origin, reduced]);
   return (
     <div
       ref={v.viewport}
       data-viewport=""
       role="region"
       aria-label="照片"
-      className={[s.viewport, zoomed ? s.zoom : '', v.options.showImageInfo ? s.details : ''].join(' ')}
+      className={[
+        s.viewport,
+        v.zoom.lens.scale > 1 ? s.zoom : '',
+        v.options.showImageInfo ? s.details : '',
+      ].join(' ')}
       onScroll={(e) => v.setScroll(e.currentTarget.scrollTop)}
     >
       {!v.layout.tiles.length ? (
         <div className={s.empty}>
-          还没有入选照片
-          <button className={s.primary} onClick={() => v.switchMode('grid')}>
+          点照片或按空格入选
+          <button className={s.primary} onClick={v.back}>
             返回连拍
           </button>
         </div>
       ) : (
         <div className={s.grid} style={{ height: v.layout.height }}>
-          {visible.map(({ hash, x, y, width, height }) => {
-            const { name, groupIndex } = v.photos.get(hash)!;
-            const selected = v.selection.selectedHashes.has(hash);
-            const meta = metadata.get(hash);
-            const fixed = v.compare && hash === v.active;
-            const info = review ? '第 ' + (groupIndex + 1) + ' 组' : photoInfo(meta);
-            const p = crop(lens, hash);
-            const z = lens.scale;
-            const transform =
-              'translate(' +
-              (0.5 - p.x * z) * 100 +
-              '%, ' +
-              (0.5 - p.y * z) * 100 +
-              '%) scale(' +
-              z +
-              ')';
-            const label = (review ? '定位' : v.compare ? '同步缩放' : '切换入选') + ' ' + name;
-            return (
-              <motion.div
-                key={hash}
-                layout={reduced ? false : true}
-                initial={reduced ? false : { opacity: 0.55 }}
-                animate={{ opacity: 1 }}
-                transition={{ duration: reduced ? 0 : DURATION.normal, ease: EASE.outQuint }}
-                style={{ left: x, top: y, width, height }}
-                className={[
-                  s.frame,
-                  selected ? s.chosen : '',
-                  !v.compare && hash === v.focus ? s.current : '',
-                ].join(' ')}
-                data-side={v.compare ? (fixed ? 'left' : 'right') : undefined}
-                onContextMenu={(e) => context(e, hash)}
-              >
-                <button
-                  aria-label={label}
-                  aria-pressed={!review && !v.compare ? selected : undefined}
-                  className={s.pic}
-                  data-photo={hash}
-                  onFocus={(e) => {
-                    if (e.currentTarget.matches(':focus-visible')) v.focusFrame(hash);
-                  }}
-                  onClick={(e) => {
-                    if (e.detail) e.currentTarget.blur();
-                    if (review) v.switchMode('grid', hash);
-                    else if (v.compare)
-                      toggle(
-                        hash,
-                        e.detail ? relative(e.currentTarget, e.clientX, e.clientY) : undefined,
-                      );
-                    else v.pick(hash);
-                  }}
-                >
-                  <span
-                    className={s.image}
-                    style={{
-                      transform,
-                      transition: transition ? 'transform var(--transition-enter)' : 'none',
-                    }}
-                  >
-                    <Preview
-                      loader={loader}
-                      hash={hash}
-                      orientation={meta?.orientation}
-                      quality={
-                          (zoomed && v.compare) || v.mode === 'single'
-                          ? 'original'
-                          : zoomed || width * window.devicePixelRatio > 600
-                            ? 'medium'
-                            : 'thumbnail'
-                      }
-                      overlay={v.options.showDetectionOverlay ? meta : undefined}
-                    />
-                  </span>
-                </button>
-                {v.compare && (
-                  <button
-                    className={s.pin}
-                    aria-label={fixed ? '交换参照图' : '固定右图'}
-                    title={fixed ? '交换参照图' : '固定右图'}
-                    aria-pressed={fixed}
-                    onClick={v.swap}
-                  >
-                    <Icon name="pin" />
-                  </button>
-                )}
-                {v.mode === 'grid' && v.hashes.length > 1 && hash === best && (
-                  <span className={s.best} title="组内合焦最高">
-                    <Icon name="target" />
-                  </span>
-                )}
-                <button
-                  className={s.check}
-                  tabIndex={v.compare || review ? 0 : -1}
-                  aria-label={(selected ? '取消入选 ' : '入选 ') + name}
-                  aria-pressed={selected}
-                  onClick={() => v.pick(hash)}
-                >
-                  <Icon name="check" />
-                </button>
-                <div className={s.meta}>
-                  {name}
-                  {info && <span>{info}</span>}
-                </div>
-                {v.options.showHistogram && meta && <Histogram meta={meta} />}
-              </motion.div>
-            );
-          })}
+          {visible.map((tile) => (
+            <Frame key={tile.hash} {...props} tile={tile} best={best} />
+          ))}
+          {v.compare && !v.focus && (
+            <div className={s.noMatch}>
+              本组没有其他入选
+              <button onClick={() => v.setOnlyPicks(false)}>看全组</button>
+            </div>
+          )}
         </div>
       )}
     </div>

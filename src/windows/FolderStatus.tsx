@@ -30,7 +30,11 @@ export function FolderStatus({ folder, state, progress, preparing, onOpen, onCan
           <h2 title={folder ?? ''}>{name}</h2>
           <div className={cls.row}>
             <span role="status">{stage}</span>
-            {detail && <span>{detail.current} / {detail.total} 张</span>}
+            {detail && (
+              <span>
+                {detail.current} / {detail.total} 张
+              </span>
+            )}
           </div>
           {detail && (
             <>
@@ -39,13 +43,18 @@ export function FolderStatus({ folder, state, progress, preparing, onOpen, onCan
                 <span title={detail.currentFile ?? ''}>{detail.currentFile}</span>
                 <span>
                   {detail.elapsedMs != null && '已用 ' + formatDuration(detail.elapsedMs)}
-                  {!!detail.estimatedRemainingMs && ' · 还需约 ' + formatDuration(detail.estimatedRemainingMs)}
+                  {detail.elapsedMs != null &&
+                    detail.elapsedMs > 1000 &&
+                    !!detail.estimatedRemainingMs &&
+                    ' · 还需约 ' + formatDuration(detail.estimatedRemainingMs)}
                 </span>
               </div>
             </>
           )}
           {!preparing && state !== 'cancelling' && (
-            <button onClick={onCancel}>取消 <kbd>Esc</kbd></button>
+            <button onClick={onCancel}>
+              取消 <kbd>Esc</kbd>
+            </button>
           )}
         </div>
       </section>
@@ -54,23 +63,27 @@ export function FolderStatus({ folder, state, progress, preparing, onOpen, onCan
 
   return (
     <section className={cls.placeholder}>
+      {state === 'idle' && <h2>拖入照片文件夹</h2>}
       {state !== 'idle' && (
         <div className={cls.issue} role="status">
           <h2 title={folder ?? ''}>{name}</h2>
-          <p>{state === 'error'
-            ? '无法读取照片，请检查文件夹位置、磁盘连接或访问权限。'
-            : state === 'cancelled'
-              ? '已取消处理'
-              : '当前文件夹中没有可用照片。照片在子文件夹里时，请直接打开子文件夹。'}</p>
+          <p>
+            {state === 'error'
+              ? '无法读取照片，请检查文件夹位置、磁盘连接或访问权限。'
+              : state === 'cancelled'
+                ? '已取消处理'
+                : '当前目录没有可用照片，请直接打开照片所在的子目录。'}
+          </p>
         </div>
       )}
       <div className={cls.actions}>
         {folder && <button onClick={() => onOpen(folder)}>重试</button>}
         <button onClick={() => onOpen()}>
-          {folder ? '打开其他文件夹' : '打开文件夹'} <kbd>{/Mac/.test(navigator.platform) ? '⌘ O' : 'Ctrl+O'}</kbd>
+          {folder ? '打开其他文件夹' : '打开文件夹'}{' '}
+          <kbd>{/Mac/.test(navigator.platform) ? '⌘ O' : 'Ctrl+O'}</kbd>
         </button>
       </div>
-      {!folder && <p>也可以直接拖入照片文件夹</p>}
+      {!folder && <p>仅读取当前目录，原片留在原处</p>}
     </section>
   );
 }

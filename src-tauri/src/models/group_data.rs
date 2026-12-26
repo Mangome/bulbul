@@ -22,6 +22,8 @@ pub struct GroupResult {
     pub total_images: usize,
     pub total_groups: usize,
     pub processed_files: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failed_previews: Vec<String>,
     pub performance: PerformanceMetrics,
 }
 
@@ -90,6 +92,7 @@ mod tests {
             total_images: 5,
             total_groups: 2,
             processed_files: 5,
+            failed_previews: Vec::new(),
             performance: PerformanceMetrics {
                 total_time_ms: 1000.0,
                 scan_time_ms: 200.0,

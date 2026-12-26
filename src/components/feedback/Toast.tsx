@@ -103,6 +103,13 @@ export function Toast({ toast }: ToastProps) {
     <div
       className={`${styles.toast} ${styles[toast.type]}${toast.onClick ? ` ${styles.clickable}` : ''}`}
       onClick={handleClick}
+      tabIndex={handleClick ? 0 : undefined}
+      onKeyDown={e => {
+        if (handleClick && (e.key === 'Enter' || e.key === ' ') && e.currentTarget === e.target) {
+          e.preventDefault();
+          handleClick();
+        }
+      }}
       onMouseEnter={pauseTimer}
       onMouseLeave={startTimer}
       onFocus={pauseTimer}
@@ -119,7 +126,7 @@ export function Toast({ toast }: ToastProps) {
           {toast.message}
         </p>
       </div>
-      <button className={styles.closeBtn} onClick={handleClose} aria-label="关闭">
+      <button className={styles.closeBtn} onClick={e => {e.stopPropagation(); handleClose();}} aria-label="关闭">
         <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
           <path d="M2 2l6 6M8 2l-6 6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
         </svg>

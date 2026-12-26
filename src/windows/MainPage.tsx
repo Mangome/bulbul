@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { ask } from '@tauri-apps/plugin-dialog';
 import { getFolderInfo, selectFolder } from '../services/fileService';
@@ -16,11 +17,11 @@ import { SpeciesDashboard } from '../components/panels/SpeciesDashboard';
 import { AboutDialog } from '../components/dialogs/AboutDialog';
 import { Workspace } from '../components/review/Workspace';
 import { getBatchMetadata } from '../services/imageService';
-import { runExportFlow, type ExportProgress } from '../services/exportService';
+import { openExportFolder, runExportFlow, type ExportProgress } from '../services/exportService';
 import type { ImageMetadata, FocusScoringMethod, ExportResult } from '../types';
 import cls from './MainPage.module.css';
 
-type Panel = 'settings' | 'about' | 'species' | 'shortcuts' | 'failures' | null;
+type Panel = 'settings' | 'about' | 'species' | 'shortcuts' | 'previews' | 'failures' | null;
 type Score = {
   hash: string;
   score: number | null;
@@ -40,7 +41,7 @@ function mergeScore(map: Map<string, ImageMetadata>, event: Score) {
 }
 
 function MainPage() {
-  const { processingState, progress, groups, currentFolder, setFolder } = useAppStore();
+  const { processingState, progress, groups, currentFolder } = useAppStore();
   const { startProcessing, cancelProcessing } = useProcessing();
   const [metadata, setMetadata] = useState<Map<string, ImageMetadata> | null>(null);
   const [panel, setPanel] = useState<Panel>(null);
@@ -49,6 +50,12 @@ function MainPage() {
   const [exporting, setExporting] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [initializing, setInitializing] = useState(true);
+  const [loadingFolder, setLoadingFolder] = useState<string>();
+  const [revision, setRevision] = useState(0);
+  const [issues, setIssues] = useState<string[]>([]);
+  const [mode, setMode] = useState('grid');
+  const [modeJump, setModeJump] = useState<{ hash: string }>();
+  const saved = useRef<Set<string>>(new Set());
   const opening = useRef(false);
   const lock = useRef(false);
   const errorDialog = useRef<HTMLDialogElement>(null);
@@ -58,8 +65,42 @@ function MainPage() {
   const close = () => setPanel(null);
   useAutoUpdateCheck(() => setPanel('settings'));
 
+  useEffect(() => {
+    let alive = true;
+    let checking = false;
+    const unlisten = getCurrentWindow().onCloseRequested(async (event) => {
+      if (!alive || checking || lock.current) {
+        event.preventDefault();
+        if (lock.current) toast({ type: 'info', message: '正在复制原片' });
+        return;
+      }
+      const { selectedHashes, skipped } = useSelectionStore.getState();
+      const count = [...selectedHashes].filter((h) => !saved.current.has(h)).length;
+      if (!count && !skipped.size) return;
+      checking = true;
+      try {
+        if (
+          !(await ask((count ? count + ' 张尚未导出。' : '') + '关闭后将清除本次标记。', {
+            title: '关闭 Bulbul',
+            okLabel: '关闭',
+            cancelLabel: '取消',
+          }))
+        )
+          event.preventDefault();
+      } catch {
+        event.preventDefault();
+      } finally {
+        checking = false;
+      }
+    });
+    return () => {
+      alive = false;
+      void unlisten.then((stop) => stop());
+    };
+  }, [toast]);
+
   const openFolder = useCallback(
-    async (initial?: string, dropped = false) => {
+    async (initial?: string, dropped = false, refresh = false) => {
       if (opening.current || lock.current) return;
       opening.current = true;
       try {
@@ -68,6 +109,7 @@ function MainPage() {
         const state = useAppStore.getState();
         const normalize = (value: string) => value.replace(/[\\/]+$/g, '');
         if (
+          !refresh &&
           state.processingState === 'completed' &&
           state.groups.length &&
           state.currentFolder &&
@@ -83,28 +125,64 @@ function MainPage() {
           return;
         }
         const picks = useSelectionStore.getState().selectedCount;
-        if (dropped && picks && info) {
+        if (!refresh && (picks || useSelectionStore.getState().skipped.size || failed) && info) {
           const confirmed = await ask(
-            '打开「' + info.name + '」将清除当前 ' + picks + ' 张照片的入选标记，原片不受影响。',
-            { title: '切换文件夹', okLabel: '切换', cancelLabel: '取消' },
+            '切换到「' +
+              info.name +
+              '」将清除本次' +
+              (picks ? ' ' + picks + ' 张入选' : '') +
+              '标记' +
+              (failed ? '及未导出清单' : '') +
+              '，原片不受影响。',
+            { title: '切换文件夹', okLabel: '切换目录', cancelLabel: '取消' },
           );
           if (!confirmed) return;
         }
         if (lock.current) return;
-        setFailed(null);
-        useSelectionStore.getState().resetSelection();
-        latest.current.clear();
-        setMetadata(null);
-        setFolder(folder, info);
-        await startProcessing(folder);
+        setPanel(null);
+        setLoadingFolder(folder);
+        if (refresh) {
+          // A forced rebuild may reuse path hashes for changed photographs.
+          latest.current.clear();
+          pending.current.clear();
+        }
+        const result = await startProcessing(folder, refresh, info);
+        if (!result?.groups.length) {
+          if (result?.failedPreviews?.length) {
+            setIssues(result.failedPreviews);
+            setPanel('previews');
+          }
+          return;
+        }
+        if (!refresh) {
+          saved.current.clear();
+          setFailed(null);
+          useSelectionStore.getState().resetSelection();
+          setMetadata(null);
+        } else {
+          setRevision((value) => value + 1);
+        }
+        const valid = new Set(result.groups.flatMap((group) => group.pictureHashes));
+        for (const hash of latest.current.keys()) if (!valid.has(hash)) latest.current.delete(hash);
+        setIssues(result.failedPreviews ?? []);
+        if (result.failedPreviews?.length)
+          toast({
+            type: 'warning',
+            message: result.failedPreviews.length + ' 张预览失败 · 查看文件',
+            onClick: () => setPanel('previews'),
+          });
       } catch (error) {
-        toast({ type: 'error', message: dropped ? '请拖入一个可以访问的文件夹' : '打开目录失败：' + String(error) });
+        toast({
+          type: 'error',
+          message: dropped ? '请拖入一个可以访问的文件夹' : '打开目录失败：' + String(error),
+        });
       } finally {
+        setLoadingFolder(undefined);
         opening.current = false;
         setInitializing(false);
       }
     },
-    [setFolder, startProcessing, toast],
+    [failed, startProcessing, toast],
   );
 
   const started = useRef(false);
@@ -134,16 +212,7 @@ function MainPage() {
   });
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
   useEffect(() => {
-    if (processingState !== 'completed') {
-      if (processingState === 'scanning') {
-        latest.current.clear();
-        pending.current.clear();
-        setMetadata(null);
-        setPanel(null);
-      }
-      return;
-    }
-    if (!groups.length) return;
+    if (processingState !== 'completed' || !groups.length) return;
     let cancelled = false;
     const hashes = groups.flatMap((g) => g.pictureHashes);
     getBatchMetadata(hashes)
@@ -200,7 +269,7 @@ function MainPage() {
   }, [processing, busy, cancelProcessing, openFolder, panel, exporting, ready]);
 
   async function exportSelection(retry?: ExportResult) {
-    if (lock.current) return;
+    if (lock.current || opening.current) return;
     const hashes = retry?.failedHashes ?? [...useSelectionStore.getState().selectedHashes];
     if (!hashes.length) return;
     lock.current = true;
@@ -209,14 +278,15 @@ function MainPage() {
     try {
       const flow = await runExportFlow(hashes, setExportProgress, retry?.targetDir);
       if (flow.cancelled) return;
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      setExportProgress(null);
+
       if (!flow.result) {
         toast({ type: 'error', message: '导出失败：' + flow.error });
         if (retry) setPanel('failures');
         return;
       }
       const result = flow.result;
+      const missed = new Set(result.failedHashes);
+      for (const hash of hashes) if (!missed.has(hash)) saved.current.add(hash);
       if (result.failedFiles.length) {
         setFailed(result);
         setPanel('failures');
@@ -224,30 +294,43 @@ function MainPage() {
         if (retry || failed?.failedHashes.every((hash) => hashes.includes(hash))) setFailed(null);
         toast({
           type: 'success',
-          message: '已复制 ' + result.exportedCount + ' 张至 ' + result.targetDir,
+          message: '已复制 ' + result.exportedCount + ' 张 · 打开目录',
+          onClick: () =>
+            void openExportFolder().catch(() =>
+              toast({ type: 'error', message: '无法打开导出目录' }),
+            ),
         });
       }
     } finally {
+      setExportProgress(null);
       lock.current = false;
       setExporting(false);
     }
   }
 
   useEffect(() => {
-    if (panel === 'failures') errorDialog.current?.showModal();
+    if (panel === 'failures' || panel === 'previews') errorDialog.current?.showModal();
   }, [panel]);
 
   return (
     <div className={cls.container}>
-      {dragOver && <div className={cls.drop} role="status">松开以打开照片文件夹</div>}
+      {dragOver && (
+        <div className={cls.drop} role="status">
+          松开以打开照片文件夹
+        </div>
+      )}
       <ExportProgressDialog progress={exportProgress} />
-      {ready && metadata ? (
+      {groups.length > 0 && metadata && (
         <Workspace
           key={currentFolder}
           folder={currentFolder ?? ''}
           groups={groups}
           metadata={metadata}
-          disabled={panel !== null || exporting}
+          disabled={panel !== null || busy || exporting}
+          onMode={setMode}
+          jump={modeJump}
+          revision={revision}
+          onIssues={issues.length ? () => setPanel('previews') : undefined}
           onFolder={() => void openFolder()}
           onExport={() => void exportSelection()}
           onFailures={failed ? () => setPanel('failures') : undefined}
@@ -255,34 +338,59 @@ function MainPage() {
           onSpecies={() => setPanel('species')}
           onHelp={() => setPanel('shortcuts')}
         />
-      ) : (
-        (busy || ready || !initializing) && (
-          <FolderStatus
-            folder={currentFolder}
-            state={processingState}
-            progress={progress}
-            preparing={ready}
-            onCancel={cancelProcessing}
-            onOpen={openFolder}
-          />
-        )
+      )}
+      {(busy || ((!ready || !metadata) && !initializing)) && (
+        <FolderStatus
+          folder={loadingFolder ?? currentFolder}
+          state={processingState}
+          progress={progress}
+          preparing={ready}
+          onCancel={cancelProcessing}
+          onOpen={openFolder}
+        />
       )}
       <SettingsPanel
         open={panel === 'settings'}
         onClose={close}
         processingState={processingState}
         onCacheCleared={() => {
-          if (currentFolder) void startProcessing(currentFolder, true);
+          if (currentFolder) void openFolder(currentFolder, false, true);
         }}
         onOpenAbout={() => setPanel('about')}
       />
       {metadata && (
-        <SpeciesDashboard open={panel === 'species'} onClose={close} metadataMap={metadata} />
+        <SpeciesDashboard
+          onJump={(hash) => {
+            setModeJump({ hash });
+            close();
+          }}
+          open={panel === 'species'}
+          onClose={close}
+          metadataMap={metadata}
+        />
       )}
-      <ShortcutsDialog open={panel === 'shortcuts'} onClose={close} />
+      <ShortcutsDialog mode={mode} open={panel === 'shortcuts'} onClose={close} />
       <AboutDialog open={panel === 'about'} onClose={close} />
+      {panel === 'previews' && (
+        <dialog ref={errorDialog} onCancel={close} aria-label="预览失败" className={cls.failures}>
+          <h2>{issues.length} 张预览失败</h2>
+          <ul>
+            {issues.map((file, i) => (
+              <li key={i}>{file}</li>
+            ))}
+          </ul>
+          <footer>
+            <button onClick={close}>关闭</button>
+          </footer>
+        </dialog>
+      )}
       {panel === 'failures' && failed && (
-        <dialog ref={errorDialog} onCancel={close} aria-label="未导出的照片" className={cls.failures}>
+        <dialog
+          ref={errorDialog}
+          onCancel={close}
+          aria-label="未导出的照片"
+          className={cls.failures}
+        >
           <h2>{failed.failedFiles.length} 张未导出</h2>
           <p>
             已复制 {failed.exportedCount} / {failed.totalCount} 张至 {failed.targetDir}

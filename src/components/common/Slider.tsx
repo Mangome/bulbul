@@ -43,12 +43,14 @@ export function Slider({
 
   const handlePointerDown = useCallback(
     (e: React.PointerEvent) => {
+      if (e.button > 0 || e.isPrimary === false) return;
       e.preventDefault();
       const track = trackRef.current;
       if (!track) return;
 
       const updateValue = (clientX: number) => {
         const rect = track.getBoundingClientRect();
+        if (!rect.width) return onChange(value);
         const rawRatio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
         const rawValue = min + rawRatio * (max - min);
         const steppedValue = Math.round(rawValue / step) * step;
@@ -62,12 +64,16 @@ export function Slider({
       const handleUp = () => {
         window.removeEventListener('pointermove', handleMove);
         window.removeEventListener('pointerup', handleUp);
+        window.removeEventListener('pointercancel', handleUp);
+        window.removeEventListener('blur', handleUp);
       };
 
       window.addEventListener('pointermove', handleMove);
       window.addEventListener('pointerup', handleUp);
+      window.addEventListener('pointercancel', handleUp);
+      window.addEventListener('blur', handleUp);
     },
-    [min, max, step, onChange],
+    [min, max, step, onChange, value],
   );
 
   return (
@@ -76,6 +82,21 @@ export function Slider({
       className={cls.container}
       style={style}
       onPointerDown={handlePointerDown}
+      onKeyDown={(e) => {
+        const values: Record<string, number> = {
+          ArrowLeft: value - step,
+          ArrowDown: value - step,
+          ArrowRight: value + step,
+          ArrowUp: value + step,
+          PageDown: value - step * 10,
+          PageUp: value + step * 10,
+          Home: min,
+          End: max,
+        };
+        if (values[e.key] == null) return;
+        e.preventDefault();
+        onChange(Math.max(min, Math.min(max, values[e.key])));
+      }}
       role="slider"
       aria-label={ariaLabel}
       aria-valuemin={min}

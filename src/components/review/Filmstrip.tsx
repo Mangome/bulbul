@@ -13,13 +13,28 @@ interface Props {
   view: Review;
   metadata: Map<string, ImageMetadata>;
   loader: ImageLoader;
+  onOverview: () => void;
+  onView: () => void;
+  viewing: boolean;
 }
 
-export function Filmstrip({ groups, view: v, metadata, loader }: Props) {
+export function Filmstrip({
+  groups,
+  view: v,
+  metadata,
+  loader,
+  onOverview,
+  onView,
+  viewing,
+}: Props) {
   const strip = useRef<HTMLDivElement>(null);
   const [range, setRange] = useState({ start: 0, end: 16, stride: 0 });
-  const idx = v.compare ? v.hashes.indexOf(v.focus) : v.groupIndex;
-  const count = v.compare ? v.hashes.length : groups.length;
+  const sequence = v.onlyPicks
+    ? v.hashes.filter((h) => h === v.active || v.candidates.includes(h))
+    : v.hashes;
+  const idx = v.compare ? Math.max(0, sequence.indexOf(v.focus)) : v.groupIndex;
+  const count = v.compare ? sequence.length : groups.length;
+  const hideArrows = v.compare && v.candidates.length < 2;
   const start = Math.min(range.start, count - 1);
   const end = Math.min(range.end, count);
   const label = v.compare ? '张' : '组';
@@ -63,12 +78,18 @@ export function Filmstrip({ groups, view: v, metadata, loader }: Props) {
   }, [idx, v.mode, count, range.stride, zoomed]);
   return (
     <nav className={s.nav} aria-label={v.compare ? '同组照片' : '连拍分组'}>
-      <span className={s.position}>
-        <strong>{idx + 1}</strong> / {count} {label}
-      </span>
+      {v.compare ? (
+        <span className={s.position}>本组照片</span>
+      ) : (
+        <button className={s.position} onClick={onOverview}>
+          <Icon name="grid" />
+          总览
+        </button>
+      )}
       <div className={s.rail}>
         <button
           className={s.sq}
+          hidden={hideArrows}
           aria-label={'上一' + label}
           disabled={!v.compare && idx === 0}
           onClick={() => (v.compare ? v.step(-1) : v.go(idx - 1))}
@@ -85,7 +106,7 @@ export function Filmstrip({ groups, view: v, metadata, loader }: Props) {
           {Array.from({ length: end - start }, (_, j) => {
             const i = start + j;
             const hash = v.compare
-              ? v.hashes[i]
+              ? sequence[i]
               : groups[i].representativeHash || groups[i].pictureHashes[0];
             const fixed = v.compare && hash === v.active;
             const selected = v.compare
@@ -109,7 +130,8 @@ export function Filmstrip({ groups, view: v, metadata, loader }: Props) {
                 aria-current={i === idx}
                 title={title}
                 aria-label={title}
-                onClick={() => v.go(i)}
+                disabled={fixed}
+                onClick={() => v.go(v.compare ? v.hashes.indexOf(hash) : i)}
               >
                 <Preview
                   loader={loader}
@@ -133,6 +155,7 @@ export function Filmstrip({ groups, view: v, metadata, loader }: Props) {
         </div>
         <button
           className={s.sq}
+          hidden={hideArrows}
           aria-label={'下一' + label}
           disabled={!v.compare && idx === count - 1}
           onClick={() => (v.compare ? v.step(1) : v.go(idx + 1))}
@@ -143,12 +166,11 @@ export function Filmstrip({ groups, view: v, metadata, loader }: Props) {
       <div className={s.end}>
         {!v.compare && (
           <button
-            className={s.sq}
-            aria-label="单张查看"
-            title="单张查看 (F)"
-            onClick={() => v.switchMode('single')}
+            className={s.density}
+            aria-pressed={v.detail}
+            onClick={() => v.setDetail(!v.detail)}
           >
-            <Icon name="expand" />
+            {v.detail ? '整组' : '看大图'}
           </button>
         )}
         {zoomed && (
@@ -183,6 +205,15 @@ export function Filmstrip({ groups, view: v, metadata, loader }: Props) {
         )}
         <button
           className={s.sq}
+          aria-label="定位放大"
+          title="定位放大"
+          aria-pressed={v.zoom.aiming}
+          onClick={() => v.zoom.setAiming(!v.zoom.aiming)}
+        >
+          <Icon name="aim" />
+        </button>
+        <button
+          className={s.sq}
           aria-label={zoomName}
           title={zoomName}
           aria-pressed={zoomed}
@@ -192,12 +223,13 @@ export function Filmstrip({ groups, view: v, metadata, loader }: Props) {
         </button>
         <button
           className={s.sq}
-          aria-label="照片信息"
-          title="照片信息 (I)"
+          aria-label="查看选项"
+          title="查看选项 · 照片信息 (I)"
+          aria-expanded={viewing}
           aria-pressed={v.options.showImageInfo}
-          onClick={v.options.toggleImageInfo}
+          onClick={onView}
         >
-          <Icon name="info" />
+          <Icon name="options" />
         </button>
       </div>
     </nav>

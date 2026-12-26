@@ -99,6 +99,7 @@ export interface GroupResult {
   totalImages: number;
   totalGroups: number;
   processedFiles: number;
+  failedPreviews?: string[];
   performance: PerformanceMetrics;
 }
 

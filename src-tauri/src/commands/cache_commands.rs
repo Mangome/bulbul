@@ -41,6 +41,9 @@ pub async fn get_cache_size(
 pub async fn clear_cache(state: tauri::State<'_, Arc<Mutex<SessionState>>>) -> Result<(), String> {
     let cache_dir = {
         let session = state.lock().unwrap();
+        if session.pending_scan.upgrade().is_some() {
+            return Err("正在打开目录".into());
+        }
         match &session.processing_state {
             ProcessingState::Idle
             | ProcessingState::Completed

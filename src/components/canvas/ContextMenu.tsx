@@ -1,4 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { useFocusScope } from '../../hooks/useFocusScope';
+import { useToastStore } from '../../stores/useToastStore';
+import { useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { useSelectionStore } from '../../stores/useSelectionStore';
 import styles from './ContextMenu.module.css';
@@ -8,10 +10,11 @@ interface ContextMenuProps {
   y: number;
   hash: string;
   onClose: () => void;
+  onPick?: (hash: string) => void;
 }
 
-export function ContextMenu({ x, y, hash, onClose }: ContextMenuProps) {
-  const menuRef = useRef<HTMLDivElement>(null);
+export function ContextMenu({ x, y, hash, onClose, onPick }: ContextMenuProps) {
+  const menuRef = useFocusScope<HTMLDivElement>(true);
 
   // 点击外部关闭
   useEffect(() => {
@@ -43,7 +46,7 @@ export function ContextMenu({ x, y, hash, onClose }: ContextMenuProps) {
     try {
       await invoke('open_original', { hash });
     } catch (e) {
-      console.error('[ContextMenu] 打开原图失败:', e);
+      useToastStore.getState().addToast({type:'error',message:'打开原片失败 · '+String(e)});
     }
   };
 
@@ -52,13 +55,13 @@ export function ContextMenu({ x, y, hash, onClose }: ContextMenuProps) {
     try {
       await invoke('reveal_original', { hash });
     } catch (e) {
-      console.error('[ContextMenu] 打开文件管理器失败:', e);
+      useToastStore.getState().addToast({type:'error',message:'无法定位原片 · '+String(e)});
     }
   };
 
   const handleToggleSelect = () => {
     onClose();
-    useSelectionStore.getState().toggleSelection(hash);
+    (onPick ?? useSelectionStore.getState().toggleSelection)(hash);
   };
 
   const isSelected = useSelectionStore((s) => s.selectedHashes.has(hash));
@@ -69,7 +72,7 @@ export function ContextMenu({ x, y, hash, onClose }: ContextMenuProps) {
 
   return (
     <div
-      ref={menuRef}
+      ref={menuRef} role="group" aria-label="照片操作"
       className={styles.contextMenu}
       style={{ left: adjustedX, top: adjustedY }}
     >
