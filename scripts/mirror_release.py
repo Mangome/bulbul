@@ -1,6 +1,5 @@
 """Publish a verified GitHub Release to COS without changing its signed bundles."""
 
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import hashlib
 import json
@@ -137,39 +136,20 @@ def report_progress(client, key, started, status):
         monitor.join()
 
 
-def can_resume(client, bucket, key):
-    # Probe only the exact object the SDK would list. Other errors must stay visible.
-    try:
-        client.list_multipart_uploads(Bucket=bucket, Prefix=key, MaxUploads=1)
-    except Exception as error:
-        if (getattr(error, "get_status_code", lambda: None)() != 403
-                or error.get_error_code() != "AccessDenied"):
-            raise
-        print("::warning::COS denied ListMultipartUploads. Uploading whole files in parallel "
-              "with PutObject. Only completed files can be reused.", flush=True)
-        return False
-    return True
-
-
 def upload_asset(client, bucket, key, path, url, threads):
     size = path.stat().st_size
     started = time.monotonic()
-    large = size > PART_MIB * 1024 * 1024
-    metadata = {}
-    if large:
+    if size <= PART_MIB * 1024 * 1024:
+        print(f"PUT start {key} bytes={size}", flush=True)
+        with path.open("rb") as body:
+            result = client.put_object(Bucket=bucket, Key=key, Body=body, EnableMD5=True,
+                                       CacheControl=ASSET_CACHE)
+    else:
         digest = sha256(path)
         if already_uploaded(url, size, digest):
             print(f"Reuse {key} bytes={size} sha256={digest}", flush=True)
             return
-        metadata["x-cos-meta-sha256"] = digest
 
-    if not large or threads is None:
-        print(f"PUT start {key} bytes={size}", flush=True)
-        with path.open("rb") as body:
-            with report_progress(client, key, started, lambda: f"file_position={body.tell()}/{size}"):
-                result = client.put_object(Bucket=bucket, Key=key, Body=body, EnableMD5=True,
-                                           CacheControl=ASSET_CACHE, Metadata=metadata)
-    else:
         # The SDK includes parts reused after checking their size and MD5 in this count.
         confirmed = 0
 
@@ -184,7 +164,7 @@ def upload_asset(client, bucket, key, path, url, threads):
             result = client.upload_file(
                 Bucket=bucket, Key=key, LocalFilePath=str(path), PartSize=PART_MIB,
                 MAXThread=threads, EnableMD5=True, progress_callback=progress,
-                CacheControl=ASSET_CACHE, Metadata=metadata,
+                CacheControl=ASSET_CACHE, Metadata={"x-cos-meta-sha256": digest},
             )
             if not result.get("ETag"):
                 raise ValueError(f"Missing multipart completion ETag: {key}")
@@ -196,28 +176,13 @@ def mirror(client, bucket, region, base_url, release, folder, github_endpoint, t
     files, aliases, manifest = prepare(release, folder, base_url)
     prefix = f"releases/{release['tag_name']}"
 
-    def upload_and_verify(path, part_threads=None):
+    # Verify the small signatures first. Whole-bundle PUTs time out on slow routes.
+    for path in sorted(files, key=lambda item: item.suffix != ".sig"):
         key = f"{prefix}/{path.name}"
-        upload_asset(client, bucket, key, path, f"{base_url}/{key}", part_threads)
+        upload_asset(client, bucket, key, path, f"{base_url}/{key}", threads)
         print(f"Public GET start {key}", flush=True)
         check_public(f"{base_url}/{key}", path.stat().st_size)
         print(f"Public GET verified {key}", flush=True)
-
-    # Check signed write and anonymous read with actual small release assets first.
-    bundles = []
-    for path in files:
-        if path.suffix == ".sig":
-            upload_and_verify(path)
-        else:
-            bundles.append(path)
-
-    if can_resume(client, bucket, f"{prefix}/{bundles[0].name}"):
-        for path in bundles:
-            upload_and_verify(path, threads)
-    else:
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            # Consume the results so any failed upload or public read blocks publication.
-            list(pool.map(upload_and_verify, bundles))
 
     # A new release may have superseded this run during a long upload.
     verify_github_manifest(folder, github_endpoint)
@@ -253,6 +218,7 @@ def main():
         return
 
     from qcloud_cos import CosConfig, CosS3Client
+    from qcloud_cos.cos_exception import CosServiceError
 
     bucket, region = os.environ["COS_BUCKET"], os.environ["COS_REGION"]
     base_url = os.environ["COS_BASE_URL"].rstrip("/")
@@ -267,8 +233,15 @@ def main():
                        SecretKey=os.environ["COS_SECRET_KEY"], Scheme="https",
                        Timeout=180, PoolMaxSize=threads)
     release = json.loads(Path(sys.argv[1]).read_bytes())
-    mirror(CosS3Client(config, retry=5), bucket, region, base_url, release,
-           Path(sys.argv[2]), endpoints[1], threads)
+    try:
+        mirror(CosS3Client(config, retry=5), bucket, region, base_url, release,
+               Path(sys.argv[2]), endpoints[1], threads)
+    except CosServiceError as error:
+        if error.get_status_code() == 403 and error.get_error_code() == "AccessDenied":
+            print("::error::COS denied access. Check the active CAM policy for releases/* "
+                  "(GetObject, PutObject, ListMultipartUploads, ListParts, "
+                  "InitiateMultipartUpload, UploadPart, CompleteMultipartUpload).")
+        raise
 
 
 if __name__ == "__main__":
